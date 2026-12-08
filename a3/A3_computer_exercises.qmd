@@ -1,0 +1,511 @@
+---
+title: 'Computer Vision, Assignment 3: Epipolar Geometry'
+jupyter:
+  jupytext:
+    text_representation:
+      extension: .qmd
+      format_name: quarto
+      format_version: '1.0'
+      jupytext_version: 1.19.5
+  kernelspec:
+    display_name: Python 3 (ipykernel)
+    language: python
+    name: python3
+---
+
+
+In this assignment, you will study epipolar geometry. 
+You will use the fundamental matrix and the essential matrix for simultaneously reconstructing the 3D structure and the camera motion from two images.
+
+Please see Canvas for detailed instructions on what is expected for a passing/higher grade.
+All computer exercises that are not marked **OPTIONAL** are ``mandatory'' in the sense described on Canvas.
+
+
+### Submission Requirements:
+Your final lab submission should include:
+1. Your edited **notebook file** (`.ipynb`).
+2. An **HTML printout** of the executed notebook with all outputs visible: File → Save and export Notebook As → HTML
+3. A **pdf report** containing answers to the theoretical exercises (see separate document).
+
+
+```{python}
+# for creating responsive plots
+%matplotlib tk  
+# tk hangs the last queued cells on run-all; switch to tk by hand to rotate 3D plots
+#%matplotlib inline
+
+import cv2
+import matplotlib.image as mpimg
+from mpl_toolkits.mplot3d import Axes3D
+import matplotlib.pyplot as plt
+import numpy as np
+import scipy
+import scipy.io
+
+from supplied import pflat, plot_camera, rital
+```
+
+# The Fundamental Matrix
+
+#### *Theoretical exercises 1-4* (see pdf)
+
+## Computer Exercise 1
+<figure align="center">
+    <img alt="left" src="data/kronan1.JPG" width="250px">
+&nbsp; &nbsp; &nbsp; &nbsp;
+    <img alt="right" src="data/kronan2.JPG" width="250px">
+    <figcaption>Figure1. kronan1.jpg and kronan2.jpg</figcaption>
+</figure>
+
+In this exercise you will compute the fundamental matrix for the two images above, showing a part of the fort Kronan in Gothenburg. The calibration matrix $K$ is assumed to be unknown. The file `compEx1data.mat` contains a cell `x` with matched points for the two images.
+
+### Task 1.1
+Compute normalization matrices $N_1$ and $N_2$. These matrices should subtract the mean and re-scale using the standard deviation, as in assignment 2.
+Normalize the image points of the two images with $N_1$ and $N_2$, respectively.
+
+```{python}
+# ------ Your code here ------
+
+# Compute N1 and N2
+data = scipy.io.loadmat("./data/compEx1data.mat")
+
+xs= data["x"][:,0]
+
+
+norm_matrices = []
+norm_xs =[]
+for i , x in enumerate(xs):
+    x_pflat = pflat(x)
+    means = np.mean(x_pflat, axis=1)
+    std = np.std(x_pflat, axis=1)
+
+    n_temp = [[1/std[0],0,-means[0]/std[0]],[0,1/std[1],-means[1]/std[1]], [0,0,1]]
+    norm_xs.append(n_temp@x)
+    norm_matrices.append(n_temp)
+    print(f"Means x{i+1}: {np.mean(norm_xs[i],axis=1)}")
+    print(f"Std: x{i+1}: {np.std(norm_xs[i],axis=1)}")
+
+norm_matrices = np.array(norm_matrices)
+norm_xs = np.array(norm_xs)
+```
+
+### Task 1.2
+Set up the matrix $M$ in the eight point algorithm (8 is the minimum number of points, you should use all the points here), and solve the homogeneous least squares system using SVD. 
+Check that the minimum singular value and $||Mv||$ are both small. Construct the $3 \times 3$ matrix $\tilde F$ from the solution $v$. This matrix should approximately satisfy $\tilde x_2^T \tilde F \tilde x_1 = 0$, where $\tilde x_j$ are normalized image points. Write the code as a function which would be useful later. 
+
+```{python}
+def estimate_F_DLT(x1s, x2s):
+    '''
+    x1s and x2s contain matching points
+    x1s - 2D image points in the first image in homogenous coordinates (3xN)
+    x2s - 2D image points in the second image in homogenous coordinates (3xN)
+    '''
+    # Your code here
+    assert((x1s.shape[1]>=8) & (x1s.shape[1] == x2s.shape[1]))        
+    M = (x1s[None,:,:]*x2s[:,None,:]).reshape(9,-1).T
+    _,Sigma,Vt = np.linalg.svd(M)
+    F= Vt[-1,:].reshape(3,3)
+    print(f"Smallest singular value: {Sigma[-1]:.4f}")
+    print(f"||Mv|| = {np.linalg.norm(M@Vt[-1,:]):.4f}")
+    #print(np.linalg.det(F))
+    return F
+
+F_norm = estimate_F_DLT(norm_xs[0], norm_xs[1]) 
+```
+
+You must also make sure that $\det(\tilde{F}) = 0$ for your solution. Make a separate function that explicitly enforces the constraint, as this will be convenient for you later.
+
+```{python}
+def enforce_fundamental(F_approx):
+    '''
+    F_approx - Approximate Fundamental matrix (3x3)
+    '''
+    U, Sigma, Vt = np.linalg.svd(F_approx)
+    Sigma[-1] = 0
+    F = U @ np.diag(Sigma) @ Vt  
+    return F
+```
+
+Estimate $\tilde{F}$ and check that the epipolar constraints $\tilde{x}_2^T \tilde{F} \tilde{x}_1 = 0$ are roughly fulfilled.
+
+```{python}
+# ------ Your code here ------
+
+# Estimate F_tilde 
+
+tilde_F = enforce_fundamental(F_norm)
+print(f"F_matrix: \n{tilde_F}")
+
+# Check epipolar constraints
+hopefully_zero =np.diag(norm_xs[1].T@tilde_F@norm_xs[0])
+print(f"Epipolar constraints - Mean: {np.mean(hopefully_zero):.4f}, Min: {np.min(hopefully_zero):.4f}")
+```
+
+### Task 1.3
+
+
+Compute the un-normalized fundamental matrix $F$ (using the formula from exercise 4) and the epipolar lines $l = F x_1$. Pick 20 points in the second image at random and plot these in the same figure as the image.
+Also plot the corresponding epipolar lines in the same image using the function `rital`. Verify that the points are close to the corresponding epipolar lines.
+
+```{python}
+# ------ Your code here ------ 
+
+im1 = plt.imread("./data/kronan2.JPG")
+# Compute un-normalized F
+F = norm_matrices[1].T@tilde_F@norm_matrices[0]
+gen = np.random.default_rng(seed=42)
+idx = gen.choice(xs[1].shape[1], size=20, replace=False)
+sampled_points = xs[1][:,idx]
+lines = pflat(F@xs[0][:,idx])
+fig,ax = plt.subplots(1,1, figsize=(6,6))
+ax.scatter(sampled_points[0], sampled_points[1], s = 100,label="sampled points")
+ax.imshow(im1)
+ax.set_title("Image 2")
+rital(lines.T)
+```
+
+Compute the distance between all the points and their corresponding epipolar lines and plot these in a histogram with 100 bins.
+What is the mean distance? Create a function as this would be useful later.
+
+```{python}
+def compute_epipolar_errors(F, x1s, x2s):
+    '''
+    x1s and x2s contain matching points
+    x1s - 2D image points in the first image in homogenous coordinates (3xN)
+    x2s - 2D image points in the second image in homogenous coordinates (3xN)
+    F - Fundamental matrix (3x3)
+    '''
+    # Your code here
+    lines = F@x1s
+    distance = np.abs(np.sum(lines *pflat(x2s), axis=0))/ (np.linalg.norm(lines[:-1], axis = 0))
+    return distance
+```
+
+```{python}
+# ------ Your code here ------
+
+# Compute mean epipolar distance
+epipolar_errors =compute_epipolar_errors(F,xs[0],xs[1])
+print(f"Mean epipolar error: {np.mean(epipolar_errors):.4f}")
+fig,ax = plt.subplots(1,1,figsize=(6,6))
+
+ax.hist(epipolar_errors, bins = 100)
+ax.set_xlabel("Epipolar Error")
+ax.set_ylabel("Count")
+fig.show()
+
+# Plot epipolar distances in a histogram
+```
+
+#### Your answer here: 
+
+The mean distance with normalization is: 0.3612
+
+### Task 1.4
+
+See what happens if we do everything without normalization (that is, set $N_1=N_2=I$ and run the code again).
+What is the mean distance in this case?
+
+```{python}
+# ------ Your code here ------
+
+# See what happens if N1=N2=I
+
+F_without_norm= estimate_F_DLT(xs[0], xs[1]) 
+
+F_approx= enforce_fundamental(F_without_norm)
+print(F_approx)
+
+# Check epipolar constraints
+hopefully_zero =np.diag(xs[1].T@F_approx@xs[0])
+print(f"Epipolar constraints - Mean: {np.mean(hopefully_zero):.4f}, Min: {np.min(hopefully_zero):.4f}")
+
+gen = np.random.default_rng(seed=42)
+idx = gen.choice(xs[1].shape[1], size=20, replace=False)
+sampled_points = xs[1][:,idx]
+lines = pflat(F_approx@xs[0][:,idx])
+fig,ax = plt.subplots(1,1, figsize=(6,6))
+ax.scatter(sampled_points[0], sampled_points[1],s = 100, label="sampled points")
+ax.set_title("Image 2")
+ax.imshow(im1)
+rital(lines.T)
+
+# Compute mean epipolar distance for this case
+
+epipolar_errors =compute_epipolar_errors(F_approx,xs[0],xs[1])
+print(f"Mean epipolar error: {np.mean(epipolar_errors):.4f}")
+fig,ax = plt.subplots(1,1,figsize=(6,6))
+
+ax.hist(epipolar_errors, bins = 100)
+ax.set_xlabel("Epipolar Error")
+ax.set_ylabel("Count")
+fig.show()
+```
+
+#### Your answer here: 
+
+The mean distance without normalization is: 0.4878
+
+#### *Theoretical exercise 5* (see pdf)
+
+# The Essential Matrix
+
+#### *Theoretical exercise 6* (see pdf)
+
+## Computer Exercise 2
+
+### Task 2.1
+
+The file `compEx2data.mat` contains the calibration matrix $K$ for the two images in Computer Exercise 1. 
+Normalize the image points using the inverse of $K$.
+
+Set up the matrix $M$ in the eight point algorithm, and solve the homogeneous least squares system using SVD. Check that the minimum singular value and $Mv$ are both small. You can of course re-use function `estimate_F_DLT`.
+
+Construct the essential matrix from the solution $v$. Don't forget to make sure that $E$ has two equal singular values and the third one zero.
+As the essential matrix is a homogeneous entity, scale does not matter, but for grading purposes, please also make sure that the two non-zero singular values are both equal to 1.
+Check that the epipolar constraints $\tilde{x}_2^T E\tilde{x}_1 = 0$ are roughly fulfilled.
+
+```{python}
+def enforce_essential(E_approx):
+    '''
+    E_approx - Approximate Essential matrix (3x3)
+    '''
+    # Your code here
+    U,_, Vt =np.linalg.svd(E_approx )
+    new_sigma = np.diag(np.array([1,1,0]))
+    new_E = U@new_sigma@Vt
+    return new_E
+```
+
+```{python}
+# ------ Your code here ------
+K = scipy.io.loadmat("./data/compEx2data.mat")["K"]
+# Normalize the image points 
+x_norm_k = []
+for x in xs:
+    x_norm_k.append(pflat(np.linalg.inv(K)@x))
+
+# Set up the matrix M in eight point algorithm and solve for v
+E_approx= estimate_F_DLT(x_norm_k[0],x_norm_k[1])
+# Construct essential matrix from v (Ensuring that the two non-zero singular values are both equal to 1
+E = enforce_essential(E_approx)
+# Check that epipolar constraints are roughly fulfilled
+hopefully_zero =np.diag(x_norm_k[1].T@E@x_norm_k[0])
+print(f"Epipolar constraints - Mean: {np.mean(hopefully_zero):.4f}, Min: {np.min(hopefully_zero):.4f}")
+```
+
+### Task 2.2
+
+Compute the fundamental matrix for the un-normalized coordinate system from the essential matrix and compute the epipolar lines $l = F  x_1$. Pick 20 of the detected points in the second image
+at random and plot these in the same figure as the image. Also plot the corresponding epipolar lines in the same figure using the function `rital`.
+
+Compute the distance between the points and their corresponding epipolar lines and plot these in a histogram with 100 bins. 
+**How does this result compare to the corresponding result in Computer Exercise 1?** If the errors are higher, remember that we are dealing with noisy measurements, and for the essential matrix we enforce more constraints than for the fundamental matrix. Write the following function that will be helpful for the rest of the course.
+
+```{python}
+# Note that we in this case have K1=K2=K
+
+def convert_E_to_F(E,K1,K2):
+    '''
+    A function that gives you a fundamental matrix from an essential matrix and the two calibration matrices
+    E - Essential matrix (3x3)
+    K1 - Calibration matrix for the first image (3x3)
+    K2 - Calibration matrix for the second image (3x3)
+    '''
+    return np.linalg.inv(K2).T@E@np.linalg.inv(K1)
+    # Your code here
+```
+
+```{python}
+# ------ Your code here ------
+
+# Compute the fundamental matrix from the essential matrix and compute the epipolar lines
+F_from_E = convert_E_to_F(E,K,K)
+print(F_from_E)
+
+# Plot 20 of the detected points and corresponding epipolar lines in the same figure as the image
+
+gen = np.random.default_rng(seed=42)
+idx = gen.choice(xs[1].shape[1], size=20, replace=False)
+sampled_points = xs[1][:,idx]
+lines = pflat(F_from_E@xs[0][:,idx])
+fig,ax = plt.subplots(1,1, figsize=(6,6))
+ax.scatter(sampled_points[0], sampled_points[1],s = 100, label="sampled points")
+ax.set_title("Image 2")
+ax.imshow(im1)
+rital(lines.T)
+
+# Compute the distance between the points and their corresponding epipolar lines and plots these in a histogram
+
+epipolar_errors =compute_epipolar_errors(F_from_E,xs[0],xs[1])
+print(f"Mean epipolar error: {np.mean(epipolar_errors):.4f}")
+fig,ax = plt.subplots(1,1,figsize=(6,6))
+
+ax.hist(epipolar_errors, bins = 100)
+ax.set_xlabel("Epipolar Error")
+ax.set_ylabel("Count")
+fig.show()
+```
+
+### Your answer here: 
+
+(*Include an answer to the question marked in bold.*)
+#
+It is a lot higher than before, more than 4 times. And this is probably because we enforce harder constraints on this Essential matrix than what we did before on the Fundamental matrix
+
+#### *Theoretical exercise 7* (see pdf)
+
+## Computer Exercise 3
+
+### Task 3.1
+
+\begin{equation}
+P_2 = [UWV^T \ u_3] \text{ or } [UWV^T \ -u_3]  \text{ or }
+[UW^TV^T \ u_3]  \text{ or } [ UW^TV^T \ -u_3 ]
+\end{equation}
+
+For the essential matrix obtained in Computer Exercise 2 compute the four camera solutions above (make sure that `det(U*V') > 0`; otherwise set `V = -V`).
+
+Write a function that does this for you, it will also be useful in the future. The output `P` should contain all four solutions.
+
+```{python}
+def extract_P_from_E(E):
+    '''
+    A function that extract the four P2 solutions given above
+    E - Essential matrix (3x3)
+    P - Array containing all four P2 solutions (4x3x4) (i.e. P[i,:,:] is the ith solution) 
+    '''
+    # Your code here
+    assert(E.shape ==(3,3))
+
+    U,_,Vt = np.linalg.svd(E)
+    if np.linalg.det(U@Vt) < 0:
+        Vt = -Vt
+
+    W=np.array([[0,-1,0],[1,0,0],[0,0,1]])
+
+    first_rot = U@W@Vt
+    second_rot = U@W.T@Vt
+    u3 = U[:,-1].reshape(3,1)
+    first_sol = np.hstack((first_rot,u3))
+    second_sol = np.hstack((first_rot,-u3))
+    
+
+    third_sol = np.hstack((second_rot,u3))
+    forth_sol = np.hstack((second_rot,-u3))
+    solutions  = np.array([first_sol,second_sol,third_sol, forth_sol])
+    assert(solutions.shape == (4,3,4))
+    return solutions
+```
+
+```{python}
+# ------ Your code here ------
+
+# Extract P2 from E 
+
+P2s  = extract_P_from_E(E)
+print(P2s)
+
+
+```
+
+Triangulate the points using DLT for each of the four camera solutions, and determine for which of the solutions the points are in front of the cameras.
+In this exercise, you may expect to have only one solution for which all the 3D points are in front of both cameras. But in general, since there is noise involved it might not be possible to find a solution with all points in front of the cameras. (In that case the solution with the highest number of points in front of the cameras needs to be selected.)
+
+```{python}
+# ------ Your code here ------
+
+# Triangulate the points using DLT for each of the four camera solutions
+P1 = np.hstack((np.identity(3),np.zeros((3,1))))
+counter =  np.zeros(4)
+Xs_per_P = []
+for idx,P2 in enumerate(P2s):
+    Xs = []
+    for x1,x2 in zip(x_norm_k[0].T,x_norm_k[1].T):
+        M_p = np.vstack((P1,P2))
+        M_x = np.zeros((6,2))
+        M_x[0:3,0] = -x1
+        M_x[3:6,1] = -x2
+        M = np.hstack((M_p,M_x))
+        _,_,Vt = np.linalg.svd(M)
+        v = Vt[-1,:]
+        X = v[:4]
+        lambdas = v[4:]
+        #print(lambdas)
+        if lambdas[0]*X[3] > 0 and lambdas[1]*X[3] > 0:
+            counter[idx] +=1
+        Xs.append(X)
+    Xs_per_P.append(Xs)
+
+best_P_idx = np.argmax(counter)
+print(counter)
+print(best_P_idx)
+Xs = np.array(Xs_per_P[best_P_idx]).T
+# Determine for which of the solutions the points are in front of the cameras
+P_best = P2s[best_P_idx]
+```
+
+Compute the corresponding camera matrices for the original (un-normalized) coordinate system and plot the image points and the projected 3D-points in the same figure.
+**Do the errors look small?**
+Verify that the projections are reasonably well aligned with the image points.
+
+```{python}
+# ------ Your code here ------
+
+x2_unnorm = pflat(K@P_best@Xs)[:-1]
+x1_unnorm = pflat(K@P1@Xs)[:-1]
+fig,ax = plt.subplots(1,2,figsize = (12,8))
+
+data = scipy.io.loadmat("./data/compEx1data.mat")
+im1 = plt.imread("./data/kronan1.JPG")
+im2 = plt.imread("./data/kronan2.JPG")
+ax[0].imshow(im1)
+ax[1].imshow(im2)
+
+xs= data["x"][:,0]
+
+ax[0].scatter(*x1_unnorm, s = 3, label = "Projected")
+ax[0].scatter(*xs[0][:-1],s = 3, label = "Image points", alpha = 0.8)
+ax[1].scatter(*x2_unnorm, s = 3, label = "Projected" )
+ax[1].scatter(*xs[1][:-1], s = 3, label="Image points", alpha = 0.8)
+
+
+print(f"Mean error Camera 1: {np.mean(np.linalg.norm(x1_unnorm - xs[0][:-1],axis = 0)):.3f}")
+print(f"Std error Camera 2: {np.std(np.linalg.norm(x1_unnorm - xs[0][:-1],axis = 0)):.3f}")
+
+print(f"Mean error Camera 1: {np.mean(np.linalg.norm(x2_unnorm - xs[1][:-1],axis = 0)):.3f}")
+print(f"Std error Camera 2: {np.std(np.linalg.norm(x2_unnorm - xs[1][:-1],axis = 0)):.3f}")
+
+
+ax[0].set_title("Camera 1")
+ax[1].set_title("Camera 2")
+ax[0].legend()
+ax[1].legend()
+fig.show()
+
+
+```
+
+Plot the 3D points and camera centers and principal axes in a 3D plot.
+**Does it look like you expected it to ?**
+
+```{python}
+# ------ Your code here ------
+
+fig = plt.figure()
+ax = fig.add_subplot(projection="3d")
+print(Xs.shape)
+ax.scatter(*pflat(Xs)[:-1], label ="3D points", s = 1, alpha = 0.8)
+plot_camera(K@P1, scale=1, ax=ax)
+plot_camera(K@P_best, scale=1, ax=ax)
+
+
+# Plot the 3D points and camera centers and principal axes in a 3D plot 
+```
+
+### Your answer here: 
+
+(*Include an answer to the question marked in bold.*)
+#
+The error is small given that the coordinate systems used to measure it is in pixel size. So on average it's about 1 pixel wrong with a standard deviation of 0.5 pixels. This seems like a relatively good result.
+The 3D points looks pretty simmilar to the real image. Maybe the angles of the wall is not as steep in the 3D pictures as the picture makes it seems. But because the cameras is located pretty close to each other, it's harder to get the correct depth. But otherwise it's pretty good and you can make out the windows on the wall.
