@@ -1,0 +1,217 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{enumitem}
+\usepackage[most]{tcolorbox}
+
+% ---------- Notation ----------
+\newcommand{\vb}[1]{\mathbf{#1}}
+\newcommand{\vect}[1]{
+    \begin{pmatrix}#1
+\end{pmatrix}}
+\newcommand{\PP}{\mathbb{P}}
+\newcommand{\RR}{\mathbb{R}}
+
+% ---------- Consistent layout ----------
+% Every exercise:      \exercise{n}
+% Every sub-question:  \task{label}{short description}
+% Every final result:  \begin{answer} ... \end{answer}
+\newcommand{\exercise}[1]{
+\section*{Exercise #1}}
+\newcommand{\task}[2]{
+\subsection*{#1\quad\normalfont\textit{#2}}}
+\newtcolorbox{answer}{colback=gray!8,colframe=gray!60,boxrule=0.5pt,
+    arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,
+fontupper=\normalsize,before upper={\textbf{Answer.}\ }}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+
+\title{Assignment 4 -- Theoretical Exercises}
+\author{Computer Vision, 2026 \\ Arvid Kolstad}
+\date{}
+
+\begin{document}
+\maketitle
+
+% =====================================================================
+\exercise{1}
+
+\[
+    P_1 = [R_1\;\vb{t}_1], \qquad P_2 = [R_2\;\vb{t}_2].
+\]
+
+\task{}{What is $E$?}
+
+\[
+    H = \vect{R_1^T & -R_1^T\vb{t}_1\\ \vb{0} & 1}
+\]
+\[
+    P_1H = [R_1\;\vb{t}_1]\vect{R_1^T & -R_1^T\vb{t}_1\\ \vb{0} & 1}
+    = [R_1R_1^T\;\; -R_1R_1^T\vb{t}_1 + \vb{t}_1] = [I\;\vb{0}],
+\]
+\[
+    P_2H = [R_2\;\vb{t}_2]\vect{R_1^T & -R_1^T\vb{t}_1\\ \vb{0} & 1}
+    = [R_2R_1^T\;\; \vb{t}_2 - R_2R_1^T\vb{t}_1].
+\]
+With this transformation we can use the equation
+\[
+    \tilde{E} = [\vb{t}]_\times R \quad\text{with}\quad
+    R = R_2R_1^T, \qquad \vb{t} = \vb{t}_2 - R_2R_1^T\vb{t}_1.
+\]
+Because we can multiply $\vb{X}$ with $H^{-1}$ from the left, this does
+not change the camera coordinates but only the world coordinates.
+Therefore $\tilde{E} = E$.
+\begin{answer}
+    $E = [\vb{t}_2 - R_2R_1^T\vb{t}_1]_\times R_2R_1^T$.
+\end{answer}
+
+% =====================================================================
+\exercise{2}
+
+\task{}{Degrees of freedom, number of points and RANSAC iterations}
+
+Because the essential matrix only depends on a rotation and a translation
+(we say that one camera is $[I\;\vb{0}]$ and the other $[R\;\vb{t}]$), and
+a rotation has 3 DoF and a translation has 3 DoF, but $-1$ for scale, we
+have $5$ DoF.
+
+Five point pairs, because every $\vb{x}_1^{(i)T}E\vb{x}_2^{(i)}$
+contributes to one equation.
+
+For the eight point solver you need $8$ points.
+
+\[
+    P(B) = \{\text{Probability of choosing bad point}\}, \qquad
+    P(G) = \{\text{Probability of choosing good point}\}
+\]
+\[
+    P(G) = 1 - P(B) = 0.8
+\]
+\[
+    p = \{\text{at least one run that is good}\}, \qquad
+    1 - p \;\Longrightarrow\; \text{no run is good}.
+\]
+A not good run, i.e.\ at least 1 bad point:
+\[
+    1 - P(G)^8.
+\]
+\[
+    \Longrightarrow\;
+    1 - \left(1 - P(G)^8\right)^n \geq 0.99
+    \;\Longrightarrow\;
+    \left(1 - P(G)^8\right)^n \leq 0.01
+\]
+\[
+    \Longrightarrow\;
+    n \geq \frac{\ln 0.01}{\ln\left(1 - 0.8^8\right)} \approx 25.08.
+\]
+$n = 26$ is the smallest number that makes this true.
+
+For a minimal solver we instead have
+\[
+    \left(1 - P(G)^5\right)^n \leq 0.01
+    \;\Longrightarrow\;
+    n \geq \frac{\ln 0.01}{\ln\left(1 - 0.8^5\right)} \approx 11.60,
+\]
+so $12$ is enough for a minimal solver.
+\begin{answer}
+    $E$ has $5$ DoF. The minimal number of point correspondences is $5$.
+    The eight point solver needs $8$ correspondences. With $20\%$
+    outliers, $26$ iterations are needed with the eight point solver, and
+    $12$ with a minimal solver.
+\end{answer}
+
+% =====================================================================
+\exercise{3}
+
+\task{Part I}{Prove the expression for $J_i(\vb{X}_j)$}
+
+Prove
+\[
+    J_i(\vb{X}_j) = \vect{
+        \dfrac{P_i^1\vb{X}_j}{(P_i^3\vb{X}_j)^2}P_i^3
+        - \dfrac{1}{P_i^3\vb{X}_j}P_i^1\\[12pt]
+        \dfrac{P_i^2\vb{X}_j}{(P_i^3\vb{X}_j)^2}P_i^3
+    - \dfrac{1}{P_i^3\vb{X}_j}P_i^2}.
+\]
+If $\vb{Z}_{ij} = P_i\vb{X}_j \Longrightarrow Z_{ij}^k = P_i^k\vb{X}_j$:
+\[
+    \Longrightarrow\;
+    r_i(\vb{X}_j) = \left(x_{ij,1} - \frac{Z_{ij}^1}{Z_{ij}^3},\;
+    x_{ij,2} - \frac{Z_{ij}^2}{Z_{ij}^3}\right)^T,
+\]
+\[
+    P_i = \vect{P_i^1\\P_i^2\\P_i^3}, \qquad
+    \vb{Z}_{ij} = P_i\vb{X}_j
+    = \vect{P_i^1\vb{X}_j\\P_i^2\vb{X}_j\\P_i^3\vb{X}_j}
+    = \vect{Z_{ij}^1\\Z_{ij}^2\\Z_{ij}^3}.
+\]
+\[
+    \frac{\partial\vb{Z}_{ij}}{\partial\vb{X}_j} = P_i
+    = \vect{P_i^1\\P_i^2\\P_i^3}
+    \;\Longrightarrow\;
+    \dim\left(\frac{\partial\vb{Z}_{ij}}{\partial\vb{X}_j}\right) = 3\times4,
+\]
+\[
+    \frac{\partial r_i}{\partial\vb{Z}_{ij}} = \vect{
+        -\dfrac{1}{Z_{ij}^3} & 0 & \dfrac{Z_{ij}^1}{(Z_{ij}^3)^2}\\[12pt]
+    0 & -\dfrac{1}{Z_{ij}^3} & \dfrac{Z_{ij}^2}{(Z_{ij}^3)^2}},
+    \qquad
+    \dim\left(\frac{\partial r_i}{\partial\vb{Z}_{ij}}\right) = 2\times3.
+\]
+\[
+    \frac{\partial r_i}{\partial\vb{Z}_{ij}}
+    \frac{\partial\vb{Z}_{ij}}{\partial\vb{X}_j}
+    = \vect{
+        \dfrac{Z_{ij}^1}{(Z_{ij}^3)^2}P_i^3 - \dfrac{P_i^1}{Z_{ij}^3}\\[12pt]
+    \dfrac{Z_{ij}^2}{(Z_{ij}^3)^2}P_i^3 - \dfrac{P_i^2}{Z_{ij}^3}}
+    = \vect{
+        \dfrac{P_i^1\vb{X}_j}{(P_i^3\vb{X}_j)^2}P_i^3
+        - \dfrac{P_i^1}{P_i^3\vb{X}_j}\\[12pt]
+        \dfrac{P_i^2\vb{X}_j}{(P_i^3\vb{X}_j)^2}P_i^3
+    - \dfrac{P_i^2}{P_i^3\vb{X}_j}}.
+\]
+\begin{answer}
+    By the chain rule
+    $J_i(\vb{X}_j) = \dfrac{\partial r_i}{\partial\vb{Z}_{ij}}
+    \dfrac{\partial\vb{Z}_{ij}}{\partial\vb{X}_j}$, which gives exactly
+    the $2\times4$ matrix in (5).
+\end{answer}
+
+\task{Part II}{Building $r(\vb{X}_j)$ and $J(\vb{X}_j)$}
+
+If we build
+\[
+    r(\vb{X}_j) = \left(\dots,\; r_{i-1}(\vb{X}_j)^T,\; r_i(\vb{X}_j)^T,\;
+    r_{i+1}(\vb{X}_j)^T,\;\dots\right)^T, \qquad
+    J(\vb{X}_j) = \vect{\vdots\\J_{i-1}(\vb{X}_j)\\J_i(\vb{X}_j)\\
+    J_{i+1}(\vb{X}_j)\\\vdots},
+\]
+then
+\[
+    \dim(\delta\vb{X}_j) = 4\times1, \qquad
+    \dim(r) = 2m\times1, \qquad
+    \dim(J) = 2m\times4.
+\]
+If we set $m = 2$:
+\[
+    \Longrightarrow\;
+    r = \vect{r_1\\r_2}, \qquad J = \vect{J_1\\J_2},
+\]
+\[
+    \|r(\vb{X}_j) + J(\vb{X}_j)\delta\vb{X}_j\|^2
+    = \left\|\vect{r_1 + J_1(\vb{X}_j)\delta\vb{X}_j\\
+    r_2 + J_2(\vb{X}_j)\delta\vb{X}_j}\right\|^2
+    = \sum_{i=1}^{m}\|r_i + J_i(\vb{X}_j)\delta\vb{X}_j\|^2,
+\]
+since the squared norm of a stacked vector is the sum of the squared norms
+of its blocks. The same holds for any $m$. \hfill$\square$
+\begin{answer}
+    $r(\vb{X}_j)$ is all $r_i(\vb{X}_j)$ stacked on top of each other
+    ($2m\times1$), and $J(\vb{X}_j)$ is all $J_i(\vb{X}_j)$ stacked on top
+    of each other ($2m\times4$).
+\end{answer}
+
+\end{document}
