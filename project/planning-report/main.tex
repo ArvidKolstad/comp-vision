@@ -1,0 +1,90 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------- Packages ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1.5cm]{geometry}
+\usepackage{lmodern}
+\usepackage{parskip}        % space between paragraphs instead of indentation
+\usepackage{booktabs}       % nicer tables
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt}
+
+% ---------- Fill in your details ----------
+\newcommand{\projecttitle}{SLAM implementation for exploring
+3D-modeling indoors}
+\newcommand{\studentname}{Arvid Kolstad}
+\newcommand{\coursename}{EEN020 - Computer vision}
+
+% ---------- Title block ----------
+\begin{document}
+
+\begin{center}
+    {\LARGE\bfseries Project Proposal\par}
+    \vspace{0.4em}
+    {\Large \projecttitle\par}
+    \vspace{1em}
+    \begin{tabular}{rl}
+        \textbf{Student:}    & \studentname \\
+        \textbf{Course:}     & \coursename \\
+        \textbf{Date:}       & \today
+    \end{tabular}
+\end{center}
+
+\vspace{1em}
+
+% ---------- Sections ----------
+
+\section*{Idea and Goal}
+I'm interested in creating a pipeline that takes a
+filmed video and outputs a 3D view from the videos frames,
+while simultaneously also getting the position of the camera in this
+space. From the research that I have conducted I, the of this method
+is SLAM (Simultaneous Localization and Mapping).
+
+\textbf{Main goal:} Implement a offline SLAM-pipeline to convert a video to a
+3D modeling of a room and tracking of the camera.
+
+\textbf{Research question:} How does aspects like flat, plain
+surfaces or doorways affect the model, where in the model does it
+fail and why? What methods could be used to combat these problems?
+
+\section*{Approach}
+
+The first goal is to build a working pipeline of SLAM, that uses
+SIFT, RANSAC and also if needed to get the model to work camera and
+3D point refinement with Levenberg-Marquardt. I'm going to start with a
+dataset of a short video, captured with pre-calibrated Iphone, that
+goes between two rooms and stops and ends in the same place (to
+measure drift). All of these methods except SIFT will be implemented by me.
+
+For evaluation will try to look at ares in the model that fail more
+than others. To identify these problematic areas I will use a
+combination of visual observation and heatmaps where I could look at
+the accuracy or the number of good points per area. To evaluate the
+point-accuracy of the model, I will be using COLMAP-pipeline on the
+video frames to create the "correct" 3D model.
+
+After identifying the problematic areas, depending on how much time
+is left for the deadline, I will take some of these areas and try to
+better them with additional methods that is known to fix these types
+of problems. Examples of these could be RoMa v2 instead of SIFT or
+local bundle adjustment to prevent the scale drifting.
+
+I will also use Claude Code to help with the coding.
+
+\section*{Expected Outcome}
+The expected outcome for this project is a compleat pipeline for SLAM
+which can create a recognizable 3D modeling of the geometry of the
+rooms with a tracking of the camera the diverges a small amount from
+the actuall path found with COLMAP.
+
+\section*{Possible Challenges}
+Deciding on how many frames a second should the model take into
+account, both for the mapping and the localization. Scale drift will
+also be a problem, where the scales of of different triangualtions
+will differ if matching points between frames are to few.
+
+\end{document}
