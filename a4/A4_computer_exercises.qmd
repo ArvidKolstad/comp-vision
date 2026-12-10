@@ -719,6 +719,7 @@ Finally plot the refined 3D points in the same plot as the originals.
 Q: **What do you observe?**
 
 A: [Insert your answer]
+We can see that the error is reduced by a little bit, we also see that the points in the plot move a tiny bit  so this seems like it's done correct. The error seems to have converged because uping the number of iterations does not help reduce it more.
 
 ## **OPTIONAL**: Computer Exercise 4 (10 points)
 
@@ -733,4 +734,5 @@ A: [Insert your answer]
 
 ```{python}
 # ------ Your code here ------
+
 ```
