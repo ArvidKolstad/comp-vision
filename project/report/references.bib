@@ -1,0 +1,334 @@
+% References for the project "SLAM implementation for exploring 3D-modelling indoors".
+% All entries verified against Crossref / publisher / arXiv metadata on 2026-12-10.
+% Use with \bibliographystyle{IEEEtran} and \bibliography{references}.
+
+% ---------------------------------------------------------------------------
+% SLAM / visual odometry: overviews and tutorials
+% ---------------------------------------------------------------------------
+@article{durrantwhyte2006slam1,
+  author        = {Durrant-Whyte, Hugh and Bailey, Tim},
+  title         = {Simultaneous localization and mapping: part {I}},
+  journal       = {IEEE Robotics \& Automation Magazine},
+  volume        = {13},
+  number        = {2},
+  pages         = {99--110},
+  year          = {2006},
+  doi           = {10.1109/MRA.2006.1638022}
+}
+@article{cadena2016past,
+  author        = {Cadena, Cesar and Carlone, Luca and Carrillo, Henry and Latif, Yasir and Scaramuzza, Davide and Neira, Jos{\'e} and Reid, Ian and Leonard, John J.},
+  title         = {Past, Present, and Future of Simultaneous Localization and Mapping: Toward the Robust-Perception Age},
+  journal       = {IEEE Transactions on Robotics},
+  volume        = {32},
+  number        = {6},
+  pages         = {1309--1332},
+  year          = {2016},
+  doi           = {10.1109/TRO.2016.2624754}
+}
+@article{scaramuzza2011vo1,
+  author        = {Scaramuzza, Davide and Fraundorfer, Friedrich},
+  title         = {Visual Odometry [Tutorial]},
+  journal       = {IEEE Robotics \& Automation Magazine},
+  volume        = {18},
+  number        = {4},
+  pages         = {80--92},
+  year          = {2011},
+  doi           = {10.1109/MRA.2011.943233}
+}
+@article{fraundorfer2012vo2,
+  author        = {Fraundorfer, Friedrich and Scaramuzza, Davide},
+  title         = {Visual Odometry: Part {II}: Matching, Robustness, Optimization, and Applications},
+  journal       = {IEEE Robotics \& Automation Magazine},
+  volume        = {19},
+  number        = {2},
+  pages         = {78--90},
+  year          = {2012},
+  doi           = {10.1109/MRA.2012.2182810}
+}
+% ---------------------------------------------------------------------------
+% Monocular SLAM systems
+% ---------------------------------------------------------------------------
+@article{davison2007monoslam,
+  author        = {Davison, Andrew J. and Reid, Ian D. and Molton, Nicholas D. and Stasse, Olivier},
+  title         = {{MonoSLAM}: Real-Time Single Camera {SLAM}},
+  journal       = {IEEE Transactions on Pattern Analysis and Machine Intelligence},
+  volume        = {29},
+  number        = {6},
+  pages         = {1052--1067},
+  year          = {2007},
+  doi           = {10.1109/TPAMI.2007.1049}
+}
+@inproceedings{klein2007ptam,
+  author        = {Klein, Georg and Murray, David},
+  title         = {Parallel Tracking and Mapping for Small {AR} Workspaces},
+  booktitle     = {Proc. 6th IEEE and ACM International Symposium on Mixed and Augmented Reality (ISMAR)},
+  year          = {2007},
+  doi           = {10.1109/ISMAR.2007.4538852}
+}
+@article{strasdat2012whyfilter,
+  author        = {Strasdat, Hauke and Montiel, J. M. M. and Davison, Andrew J.},
+  title         = {Visual {SLAM}: Why filter?},
+  journal       = {Image and Vision Computing},
+  volume        = {30},
+  number        = {2},
+  pages         = {65--77},
+  year          = {2012},
+  doi           = {10.1016/j.imavis.2012.02.009}
+}
+@inproceedings{strasdat2010scaledrift,
+  author        = {Strasdat, Hauke and Montiel, J. M. M. and Davison, Andrew J.},
+  title         = {Scale Drift-Aware Large Scale Monocular {SLAM}},
+  booktitle     = {Robotics: Science and Systems VI},
+  year          = {2010},
+  doi           = {10.15607/RSS.2010.VI.010}
+}
+@article{murartal2015orbslam,
+  author        = {Mur-Artal, Ra{\'u}l and Montiel, J. M. M. and Tard{\'o}s, Juan D.},
+  title         = {{ORB-SLAM}: A Versatile and Accurate Monocular {SLAM} System},
+  journal       = {IEEE Transactions on Robotics},
+  volume        = {31},
+  number        = {5},
+  pages         = {1147--1163},
+  year          = {2015},
+  doi           = {10.1109/TRO.2015.2463671}
+}
+@inproceedings{engel2014lsdslam,
+  author        = {Engel, Jakob and Sch{\"o}ps, Thomas and Cremers, Daniel},
+  title         = {{LSD-SLAM}: Large-Scale Direct Monocular {SLAM}},
+  booktitle     = {Computer Vision -- ECCV 2014},
+  series        = {Lecture Notes in Computer Science},
+  volume        = {8690},
+  pages         = {834--849},
+  publisher     = {Springer},
+  year          = {2014},
+  doi           = {10.1007/978-3-319-10605-2_54}
+}
+@article{engel2018dso,
+  author        = {Engel, Jakob and Koltun, Vladlen and Cremers, Daniel},
+  title         = {Direct Sparse Odometry},
+  journal       = {IEEE Transactions on Pattern Analysis and Machine Intelligence},
+  volume        = {40},
+  number        = {3},
+  pages         = {611--625},
+  year          = {2018},
+  doi           = {10.1109/TPAMI.2017.2658577}
+}
+@inproceedings{mouragnon2006localba,
+  author        = {Mouragnon, E. and Lhuillier, M. and Dhome, M. and Dekeyser, F. and Sayd, P.},
+  title         = {Real Time Localization and {3D} Reconstruction},
+  booktitle     = {Proc. IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages         = {363--370},
+  year          = {2006},
+  doi           = {10.1109/CVPR.2006.236}
+}
+% ---------------------------------------------------------------------------
+% Multiple-view geometry: calibration, features, robust estimation
+% ---------------------------------------------------------------------------
+@book{hartley2004mvg,
+  author        = {Hartley, Richard and Zisserman, Andrew},
+  title         = {Multiple View Geometry in Computer Vision},
+  edition       = {2nd},
+  publisher     = {Cambridge University Press},
+  year          = {2004},
+  doi           = {10.1017/CBO9780511811685}
+}
+@article{zhang2000calibration,
+  author        = {Zhang, Zhengyou},
+  title         = {A flexible new technique for camera calibration},
+  journal       = {IEEE Transactions on Pattern Analysis and Machine Intelligence},
+  volume        = {22},
+  number        = {11},
+  pages         = {1330--1334},
+  year          = {2000},
+  doi           = {10.1109/34.888718}
+}
+@article{lowe2004sift,
+  author        = {Lowe, David G.},
+  title         = {Distinctive Image Features from Scale-Invariant Keypoints},
+  journal       = {International Journal of Computer Vision},
+  volume        = {60},
+  number        = {2},
+  pages         = {91--110},
+  year          = {2004},
+  doi           = {10.1023/B:VISI.0000029664.99615.94}
+}
+@article{fischler1981ransac,
+  author        = {Fischler, Martin A. and Bolles, Robert C.},
+  title         = {Random Sample Consensus: A Paradigm for Model Fitting with Applications to Image Analysis and Automated Cartography},
+  journal       = {Communications of the ACM},
+  volume        = {24},
+  number        = {6},
+  pages         = {381--395},
+  year          = {1981},
+  doi           = {10.1145/358669.358692}
+}
+@article{longuethiggins1981,
+  author        = {Longuet-Higgins, H. C.},
+  title         = {A computer algorithm for reconstructing a scene from two projections},
+  journal       = {Nature},
+  volume        = {293},
+  pages         = {133--135},
+  year          = {1981},
+  doi           = {10.1038/293133a0}
+}
+@article{hartley1997eightpoint,
+  author        = {Hartley, Richard I.},
+  title         = {In defense of the eight-point algorithm},
+  journal       = {IEEE Transactions on Pattern Analysis and Machine Intelligence},
+  volume        = {19},
+  number        = {6},
+  pages         = {580--593},
+  year          = {1997},
+  doi           = {10.1109/34.601246}
+}
+@article{torr1999degeneracy,
+  author        = {Torr, Philip H. S. and Fitzgibbon, Andrew W. and Zisserman, Andrew},
+  title         = {The Problem of Degeneracy in Structure and Motion Recovery from Uncalibrated Image Sequences},
+  journal       = {International Journal of Computer Vision},
+  volume        = {32},
+  number        = {1},
+  pages         = {27--44},
+  year          = {1999},
+  doi           = {10.1023/A:1008140928553}
+}
+@article{lepetit2009epnp,
+  author        = {Lepetit, Vincent and Moreno-Noguer, Francesc and Fua, Pascal},
+  title         = {{EPnP}: An Accurate {O(n)} Solution to the {PnP} Problem},
+  journal       = {International Journal of Computer Vision},
+  volume        = {81},
+  number        = {2},
+  pages         = {155--166},
+  year          = {2009},
+  doi           = {10.1007/s11263-008-0152-6}
+}
+% ---------------------------------------------------------------------------
+% Optimisation: bundle adjustment, Levenberg-Marquardt
+% ---------------------------------------------------------------------------
+@incollection{triggs2000ba,
+  author        = {Triggs, Bill and McLauchlan, Philip F. and Hartley, Richard I. and Fitzgibbon, Andrew W.},
+  title         = {Bundle Adjustment -- A Modern Synthesis},
+  booktitle     = {Vision Algorithms: Theory and Practice},
+  series        = {Lecture Notes in Computer Science},
+  volume        = {1883},
+  pages         = {298--372},
+  publisher     = {Springer},
+  year          = {2000},
+  doi           = {10.1007/3-540-44480-7_21}
+}
+@article{levenberg1944,
+  author        = {Levenberg, Kenneth},
+  title         = {A method for the solution of certain non-linear problems in least squares},
+  journal       = {Quarterly of Applied Mathematics},
+  volume        = {2},
+  number        = {2},
+  pages         = {164--168},
+  year          = {1944},
+  doi           = {10.1090/qam/10666}
+}
+@article{marquardt1963,
+  author        = {Marquardt, Donald W.},
+  title         = {An Algorithm for Least-Squares Estimation of Nonlinear Parameters},
+  journal       = {Journal of the Society for Industrial and Applied Mathematics},
+  volume        = {11},
+  number        = {2},
+  pages         = {431--441},
+  year          = {1963},
+  doi           = {10.1137/0111030}
+}
+% ---------------------------------------------------------------------------
+% Evaluation and reference reconstruction
+% ---------------------------------------------------------------------------
+@inproceedings{schonberger2016colmap,
+  author        = {Sch{\"o}nberger, Johannes L. and Frahm, Jan-Michael},
+  title         = {Structure-from-Motion Revisited},
+  booktitle     = {Proc. IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages         = {4104--4113},
+  year          = {2016},
+  doi           = {10.1109/CVPR.2016.445}
+}
+@article{umeyama1991,
+  author        = {Umeyama, Shinji},
+  title         = {Least-squares estimation of transformation parameters between two point patterns},
+  journal       = {IEEE Transactions on Pattern Analysis and Machine Intelligence},
+  volume        = {13},
+  number        = {4},
+  pages         = {376--380},
+  year          = {1991},
+  doi           = {10.1109/34.88573}
+}
+@inproceedings{sturm2012tum,
+  author        = {Sturm, J{\"u}rgen and Engelhard, Nikolas and Endres, Felix and Burgard, Wolfram and Cremers, Daniel},
+  title         = {A benchmark for the evaluation of {RGB-D} {SLAM} systems},
+  booktitle     = {Proc. IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  pages         = {573--580},
+  year          = {2012},
+  doi           = {10.1109/IROS.2012.6385773}
+}
+% ---------------------------------------------------------------------------
+% Learned matchers
+% ---------------------------------------------------------------------------
+@inproceedings{edstedt2024roma,
+  author        = {Edstedt, Johan and Sun, Qiyu and B{\"o}kman, Georg and Wadenb{\"a}ck, M{\aa}rten and Felsberg, Michael},
+  title         = {{RoMa}: Robust Dense Feature Matching},
+  booktitle     = {Proc. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages         = {19790--19800},
+  year          = {2024},
+  doi           = {10.1109/CVPR52733.2024.01871}
+}
+% Accepted at ECCV 2026 (arXiv comment "ECCV 2026 camera ready"); no proceedings DOI yet.
+% Update to the proceedings entry when it is published.
+@misc{edstedt2025romav2,
+  author        = {Edstedt, Johan and Nordstr{\"o}m, David and Zhang, Yushan and B{\"o}kman, Georg and Astermark, Jonathan and Larsson, Viktor and Heyden, Anders and Kahl, Fredrik and Wadenb{\"a}ck, M{\aa}rten and Felsberg, Michael},
+  title         = {{RoMa v2}: Harder Better Faster Denser Feature Matching},
+  year          = {2025},
+  eprint        = {2511.15706},
+  archiveprefix = {arXiv},
+  primaryclass  = {cs.CV},
+  note          = {To appear at ECCV 2026}
+}
+
+% ---------------------------------------------------------------------------
+% Added 2026-12-11 (verified against Crossref / arXiv)
+% ---------------------------------------------------------------------------
+
+@inproceedings{nister2004vo,
+  author    = {Nist{\'e}r, David and Naroditsky, Oleg and Bergen, James},
+  title     = {Visual odometry},
+  booktitle = {Proc. IEEE Computer Society Conference on Computer Vision and Pattern Recognition (CVPR)},
+  volume    = {1},
+  pages     = {652--659},
+  year      = {2004},
+  doi       = {10.1109/CVPR.2004.1315094}
+}
+
+% ISRR 2007 paper, published in the Springer Tracts in Advanced Robotics "Robotics Research" volume.
+@incollection{konolige2010largescalevo,
+  author    = {Konolige, Kurt and Agrawal, Motilal and Sol{\`a}, Joan},
+  title     = {Large-Scale Visual Odometry for Rough Terrain},
+  booktitle = {Robotics Research},
+  series    = {Springer Tracts in Advanced Robotics},
+  pages     = {201--212},
+  publisher = {Springer},
+  year      = {2010},
+  doi       = {10.1007/978-3-642-14743-2_18}
+}
+
+@article{zhang1997parameter,
+  author  = {Zhang, Zhengyou},
+  title   = {Parameter estimation techniques: a tutorial with application to conic fitting},
+  journal = {Image and Vision Computing},
+  volume  = {15},
+  number  = {1},
+  pages   = {59--76},
+  year    = {1997},
+  doi     = {10.1016/S0262-8856(96)01112-2}
+}
+
+@misc{sola2018microlie,
+  author        = {Sol{\`a}, Joan and Deray, Jeremie and Atchuthan, Dinesh},
+  title         = {A micro {Lie} theory for state estimation in robotics},
+  year          = {2018},
+  eprint        = {1812.01537},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.RO}
+}

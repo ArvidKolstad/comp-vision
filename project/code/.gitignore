@@ -1,0 +1,16 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Large data: videos, extracted frames, caches (keep small files like segments.yaml and calib)
+data/**/*.mov
+data/**/*.MOV
+data/**/*.mp4
+data/**/frames/
+data/**/cache/
+
+# Generated results (regenerate with scripts/run_experiment.py)
+results/*
+!results/.gitkeep

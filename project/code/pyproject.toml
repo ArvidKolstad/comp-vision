@@ -1,0 +1,27 @@
+[project]
+name = "slam"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Arvid", email = "kolstadarvid1@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "open3d>=0.20.0",
+    "opencv-contrib-python>=5.1.0.95",
+    "pycolmap>=4.2.1",
+    "pyyaml>=6.0.4",
+    "scipy>=1.18.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
