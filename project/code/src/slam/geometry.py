@@ -4,6 +4,7 @@ Conventions: 3D points homogeneous (4, N), 2D points homogeneous (3, N), last co
 Cameras are world-to-camera, P = [R | t] when working in normalised coordinates K^-1 x.
 """
 
+import cv2
 import numpy as np
 
 
@@ -75,3 +76,30 @@ def sampson_error(E, x1, x2):
     algebraic = np.sum(x2 * Ex1, axis=-2)    # x2^T E x1 for each match
     denom = Ex1[..., 0, :]**2 + Ex1[..., 1, :]**2 + Etx2[..., 0, :]**2 + Etx2[..., 1, :]**2
     return np.abs(algebraic) / np.sqrt(denom)
+
+
+def estimate_E(x1, x2, f, thr_px=2.0, prob=0.999):
+    """Robust essential matrix from matches, with OpenCV's USAC (5-point solver in RANSAC,
+    plus local optimisation on the inliers).
+
+    Inliers are matches with Sampson distance (see sampson_error) below thr_px / f; we work in
+    normalised coordinates, so K = I and the pixel threshold is divided by the focal length.
+    USAC uses a fixed internal seed, so the result is reproducible.
+
+    Parameters
+        x1, x2 : (3, N) matching points in normalised coordinates K^-1 x
+        f      : focal length in pixels (converts the threshold)
+        thr_px : inlier threshold in pixels, about 2-3 x the keypoint noise
+        prob   : RANSAC confidence of having drawn at least one all-inlier sample
+    Returns
+        E       : (3, 3) essential matrix with x2^T E x1 ~ 0, or None if no estimate
+        inliers : (N,) bool
+    """
+    N = x1.shape[1]
+    if N < 5:                                   # OpenCV raises an error below the minimal 5
+        return None, np.zeros(N, dtype=bool)
+    E, mask = cv2.findEssentialMat(x1[:2].T, x2[:2].T, np.eye(3), method=cv2.USAC_ACCURATE,
+                                   prob=prob, threshold=thr_px / f)
+    if E is None:
+        return None, np.zeros(N, dtype=bool)
+    return E, mask.ravel().astype(bool)

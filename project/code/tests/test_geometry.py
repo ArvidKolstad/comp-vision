@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from slam.geometry import pflat, sampson_error, skew, triangulate_dlt
+from slam.geometry import estimate_E, pflat, sampson_error, skew, triangulate_dlt
 from synthetic import make_scene
 
 
@@ -80,3 +80,43 @@ def test_sampson_batched_equals_single():
     assert d.shape == (3, s.X.shape[1])
     for m in range(3):
         assert np.allclose(d[m], sampson_error(E_stack[m], s.x_norm[0], s.x_norm[1]))
+
+
+def test_estimate_E_with_outliers():
+    s = make_scene(n_points=500, noise_px=1.0, outlier_frac=0.5)
+    E, inl = estimate_E(s.x_norm[0], s.x_norm[1], s.K[0, 0])
+    E_true = true_E(s) / np.linalg.norm(true_E(s))
+    E = E / np.linalg.norm(E)
+    assert min(np.linalg.norm(E - E_true), np.linalg.norm(E + E_true)) < 0.05  # sign is arbitrary
+    assert np.mean(inl[~s.is_outlier]) > 0.9      # keeps most true matches
+    assert np.mean(inl[s.is_outlier]) < 0.05      # rejects almost all wrong ones
+
+
+def test_estimate_E_inliers_are_sampson_below_threshold():
+    s = make_scene(n_points=300, noise_px=1.0, outlier_frac=0.3)
+    f = s.K[0, 0]
+    E, inl = estimate_E(s.x_norm[0], s.x_norm[1], f, thr_px=2.0)
+    assert np.array_equal(inl, sampson_error(E, s.x_norm[0], s.x_norm[1]) * f < 2.0)
+
+
+def test_estimate_E_is_reproducible():
+    s = make_scene(n_points=300, noise_px=1.0, outlier_frac=0.3)
+    E1, _ = estimate_E(s.x_norm[0], s.x_norm[1], s.K[0, 0])
+    E2, _ = estimate_E(s.x_norm[0], s.x_norm[1], s.K[0, 0])
+    assert np.array_equal(E1, E2)
+
+
+def test_estimate_E_too_few_points():
+    s = make_scene(n_points=4)
+    E, inl = estimate_E(s.x_norm[0], s.x_norm[1], s.K[0, 0])
+    assert E is None and not inl.any()
+
+
+def test_estimate_E_planar_scene_is_ambiguous():
+    # A plane is explained about equally well by more than one motion, so the returned E
+    # can differ from the truth while fitting the data as well. Documents a known failure mode.
+    s = make_scene(n_points=500, noise_px=1.0, planar=True)
+    f = s.K[0, 0]
+    E, inl = estimate_E(s.x_norm[0], s.x_norm[1], f)
+    n_true = np.sum(sampson_error(true_E(s), s.x_norm[0], s.x_norm[1]) * f < 2.0)
+    assert inl.sum() >= 0.9 * n_true
