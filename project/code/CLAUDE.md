@@ -6,6 +6,8 @@ track A "own-designed project", target grade 4.
 > **Source of truth:** the approved proposal in `../planning-report/main.tex`. If anything in this
 > file conflicts with the proposal, **the proposal wins**. Parts of this file that go beyond the
 > proposal are kept as optional ideas and are marked as such.
+> The proposal is followed in spirit, not to the letter. Rule for components: use a library where
+> it gives a clear speed win, otherwise implement it myself.
 
 - **Proposal:** approved by the examiner.
 - **Final deadline (report + code):** Sunday 10 January 2027, 23:59
@@ -151,12 +153,11 @@ point is parametrised with 3 numbers (a homogeneous 4-vector has an extra scale 
 2. **Features + matching:** SIFT (OpenCV) + nearest-neighbour matching with Lowe's ratio test.
    Option: RoMa v2 for the experiments. Cache results to disk.
 3. **Initialisation:** choose two frames with enough baseline (median parallax above a threshold),
-   estimate E with RANSAC (5-point solver, Stewénius action-matrix method; inliers scored with
-   the Sampson error; final E re-estimated with the same 5-point solver on all inliers),
-   decompose into (R, t) using cheirality,
+   estimate E with `cv2.findEssentialMat` (RANSAC + 5-point, normalised coordinates with K = I,
+   threshold `thr_px / f`), decompose into (R, t) using cheirality,
    triangulate the inliers, and fix the scale (e.g. median depth = 1, or the ArUco size).
 4. **Tracking (each new frame):** match against the descriptors of recently seen map points
-   → 2D–3D correspondences → robust pose with RANSAC (own minimal solver / DLT)
+   → 2D–3D correspondences → robust pose with `cv2.solvePnPRansac`
    → nonlinear refinement of the pose with **own Levenberg–Marquardt** (minimise reprojection error).
    Log: number of matches, inlier ratio, reprojection error, tracking success.
 5. **Keyframe decision:** add a keyframe when tracked points drop below X % or parallax exceeds a threshold.
@@ -198,10 +199,10 @@ optimisation with own LM, then map-point fusion and optional global BA.
 
 | Component                                                                 | Own implementation | Library allowed                                     |
 | ------------------------------------------------------------------------- | ------------------ | --------------------------------------------------- |
-| Essential matrix with RANSAC (5-point solver, Sampson error)              | ✅                 | cross-check only (`cv2.findEssentialMat`)           |
+| Essential matrix with RANSAC (5-point)                                    | –                  | OpenCV `findEssentialMat`                           |
 | (R, t) from E + cheirality                                                | ✅                 | cross-check only                                    |
 | Triangulation (DLT)                                                       | ✅                 | cross-check only                                    |
-| Robust pose from 2D–3D (RANSAC + DLT/minimal solver)                      | ✅                 | `cv2.solvePnPRansac` as baseline/cross-check        |
+| Robust pose from 2D–3D (RANSAC + minimal solver)                          | –                  | OpenCV `solvePnPRansac`                             |
 | Levenberg–Marquardt solver (generic, reused below)                        | ✅                 | `scipy.optimize.least_squares` cross-check/fallback |
 | Pose refinement + local bundle adjustment (residuals, Jacobian, sparsity) | ✅                 | `scipy.optimize.least_squares` cross-check/fallback |
 | Keyframe logic, map management                                            | ✅                 | –                                                   |
@@ -215,8 +216,8 @@ optimisation with own LM, then map-point fusion and optional global BA.
 | Learned matcher                                                           | –                  | RoMa v2 (`pip install romav2`, **not** `roma`)      |
 | 3D visualisation, meshing                                                 | –                  | Open3D                                              |
 
-The proposal says "all of these methods except SIFT will be implemented by me", so the LM solver is
-my own. If M3 runs late, `scipy.optimize.least_squares` may be used as the solver for the experiments
+The LM solver is my own because no library gives a clear speed win, and it is the core of
+experiment E3. If M3 runs late, `scipy.optimize.least_squares` may be used as the solver for the experiments
 (residuals and Jacobian still my own); this must then be stated in the report.
 
 ---
@@ -282,7 +283,6 @@ code/
 │   ├── io.py               # video/frame loading, undistortion
 │   ├── features.py         # SIFT, matching, caching, RoMa v2 wrapper
 │   ├── geometry.py         # E estimation, pose from E, triangulation, robust pose
-│   ├── ransac.py           # generic RANSAC
 │   ├── lm.py               # generic Levenberg–Marquardt solver
 │   ├── map.py              # keyframes, map points, observations
 │   ├── tracking.py         # per-frame tracking loop
