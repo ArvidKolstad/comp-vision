@@ -103,3 +103,44 @@ def estimate_E(x1, x2, f, thr_px=2.0, prob=0.999):
     if E is None:
         return None, np.zeros(N, dtype=bool)
     return E, mask.ravel().astype(bool)
+
+
+def pose_from_E(E, x1, x2):
+    """Camera pose [R | t] of view 2 relative to view 1 = [I | 0], from E and the inlier matches.
+
+    With E = U diag(1, 1, 0) V^T and W a 90-degree rotation about z, the four candidates are
+        R in {U W V^T, U W^T V^T},  t = +-u3   (H&Z sec. 9.6.2)
+    since E^T t = 0 puts t in the left null space of E. Only one candidate puts the scene in
+    front of both cameras (cheirality); we triangulate the matches for each candidate and keep
+    the one with the most points at positive depth in both views. t has unit length.
+
+    The fraction of points in front is a quality signal: it is close to 1 for a good E, and
+    splits between candidates for small baselines or a wrong E on a planar scene.
+
+    Parameters
+        E      : (3, 3) essential matrix, x2^T E x1 = 0
+        x1, x2 : (3, N) matching points (inliers) in normalised coordinates
+    Returns
+        R, t     : (3, 3) rotation and (3,) unit translation of view 2
+        X        : (4, N) points triangulated with the chosen pose
+        in_front : (N,) bool, positive depth in both views
+        counts   : (4,) number of points in front for each candidate (diagnostics)
+    """
+    U, _, Vt = np.linalg.svd(E)
+    if np.linalg.det(U) < 0:        # flipping a sign only changes the sign of E, and
+        U = -U                      # makes U W V^T a rotation instead of a reflection
+    if np.linalg.det(Vt) < 0:
+        Vt = -Vt
+    W = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    P1 = np.hstack([np.eye(3), np.zeros((3, 1))])
+
+    best, counts = None, []
+    for R in (U @ W @ Vt, U @ W.T @ Vt):
+        for t in (U[:, 2], -U[:, 2]):
+            X = triangulate_dlt([x1, x2], [P1, np.hstack([R, t[:, None]])])
+            in_front = (X[2] > 0) & ((R @ X[:3] + t[:, None])[2] > 0)
+            counts.append(in_front.sum())
+            if best is None or counts[-1] > best[4]:
+                best = (R, t, X, in_front, counts[-1])
+    R, t, X, in_front, _ = best
+    return R, t, X, in_front, np.array(counts)

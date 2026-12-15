@@ -1,7 +1,8 @@
 import cv2
 import numpy as np
 
-from slam.geometry import estimate_E, pflat, sampson_error, skew, triangulate_dlt
+from slam.geometry import (estimate_E, pflat, pose_from_E, sampson_error, skew,
+                           triangulate_dlt)
 from synthetic import make_scene
 
 
@@ -120,3 +121,60 @@ def test_estimate_E_planar_scene_is_ambiguous():
     E, inl = estimate_E(s.x_norm[0], s.x_norm[1], f)
     n_true = np.sum(sampson_error(true_E(s), s.x_norm[0], s.x_norm[1]) * f < 2.0)
     assert inl.sum() >= 0.9 * n_true
+
+
+def rotation_error_deg(R, R_true):
+    """Angle of the rotation R_true^T R, from trace = 1 + 2 cos(angle)."""
+    return np.degrees(np.arccos(np.clip((np.trace(R_true.T @ R) - 1) / 2, -1.0, 1.0)))
+
+
+def direction_error_deg(t, t_true):
+    """Angle between two translation directions (the scale is unknown)."""
+    c = t @ t_true / (np.linalg.norm(t) * np.linalg.norm(t_true))
+    return np.degrees(np.arccos(np.clip(c, -1.0, 1.0)))
+
+
+def test_pose_from_E_noise_free_is_exact():
+    s = make_scene()
+    R, t, X, in_front, counts = pose_from_E(true_E(s), s.x_norm[0], s.x_norm[1])
+    scale = np.linalg.norm(s.t[1])               # our t has unit length
+    assert np.allclose(R, s.R[1])
+    assert np.allclose(t * scale, s.t[1])
+    assert np.allclose(X[:3] * scale, s.X[:3])   # camera 1 is at the origin
+    assert in_front.all()
+
+
+def test_pose_from_E_exactly_one_candidate_in_front():
+    s = make_scene()
+    _, _, _, _, counts = pose_from_E(true_E(s), s.x_norm[0], s.x_norm[1])
+    assert np.sort(counts)[-1] == s.X.shape[1]
+    assert np.all(np.sort(counts)[:3] == 0)
+
+
+def test_pose_from_E_with_noise_and_outliers():
+    s = make_scene(n_points=500, noise_px=1.0, outlier_frac=0.3)
+    E, inl = estimate_E(s.x_norm[0], s.x_norm[1], s.K[0, 0])
+    R, t, _, in_front, _ = pose_from_E(E, s.x_norm[0][:, inl], s.x_norm[1][:, inl])
+    assert rotation_error_deg(R, s.R[1]) < 1.0
+    assert direction_error_deg(t, s.t[1]) < 2.0
+    assert in_front.mean() > 0.95
+
+
+def test_pose_from_E_matches_opencv():
+    s = make_scene(n_points=500, noise_px=1.0, outlier_frac=0.3)
+    E, inl = estimate_E(s.x_norm[0], s.x_norm[1], s.K[0, 0])
+    x1, x2 = s.x_norm[0][:, inl], s.x_norm[1][:, inl]
+    R, t, _, _, _ = pose_from_E(E, x1, x2)
+    _, R_cv, t_cv, _ = cv2.recoverPose(E, x1[:2].T, x2[:2].T, np.eye(3))
+    assert np.allclose(R, R_cv, atol=1e-6)
+    assert np.allclose(t, t_cv.ravel(), atol=1e-6)
+
+
+def test_pose_from_E_small_baseline_rotation_ok_translation_unreliable():
+    # Rotation is seen from how the whole image turns; translation needs parallax. With a
+    # 5 cm baseline R stays accurate, but the points split between candidates (warning signal).
+    s = make_scene(n_points=500, noise_px=1.0, outlier_frac=0.3, baseline=0.05)
+    E, inl = estimate_E(s.x_norm[0], s.x_norm[1], s.K[0, 0])
+    R, _, _, in_front, _ = pose_from_E(E, s.x_norm[0][:, inl], s.x_norm[1][:, inl])
+    assert rotation_error_deg(R, s.R[1]) < 2.0
+    assert in_front.mean() < 0.9
