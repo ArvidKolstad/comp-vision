@@ -151,8 +151,9 @@ point is parametrised with 3 numbers (a homogeneous 4-vector has an extra scale 
 2. **Features + matching:** SIFT (OpenCV) + nearest-neighbour matching with Lowe's ratio test.
    Option: RoMa v2 for the experiments. Cache results to disk.
 3. **Initialisation:** choose two frames with enough baseline (median parallax above a threshold),
-   estimate E with RANSAC (5-point minimal solver, Stewénius action-matrix method; normalised
-   8-point refit on all inliers), decompose into (R, t) using cheirality,
+   estimate E with RANSAC (5-point solver, Stewénius action-matrix method; inliers scored with
+   the Sampson error; final E re-estimated with the same 5-point solver on all inliers),
+   decompose into (R, t) using cheirality,
    triangulate the inliers, and fix the scale (e.g. median depth = 1, or the ArUco size).
 4. **Tracking (each new frame):** match against the descriptors of recently seen map points
    → 2D–3D correspondences → robust pose with RANSAC (own minimal solver / DLT)
@@ -197,7 +198,7 @@ optimisation with own LM, then map-point fusion and optional global BA.
 
 | Component                                                                 | Own implementation | Library allowed                                     |
 | ------------------------------------------------------------------------- | ------------------ | --------------------------------------------------- |
-| Essential matrix with RANSAC (5-point solver + normalised 8-point refit)  | ✅                 | cross-check only (`cv2.findEssentialMat`)           |
+| Essential matrix with RANSAC (5-point solver, Sampson error)              | ✅                 | cross-check only (`cv2.findEssentialMat`)           |
 | (R, t) from E + cheirality                                                | ✅                 | cross-check only                                    |
 | Triangulation (DLT)                                                       | ✅                 | cross-check only                                    |
 | Robust pose from 2D–3D (RANSAC + DLT/minimal solver)                      | ✅                 | `cv2.solvePnPRansac` as baseline/cross-check        |

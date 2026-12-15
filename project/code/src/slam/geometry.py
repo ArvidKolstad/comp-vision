@@ -12,6 +12,13 @@ def pflat(x):
     return x / x[-1]
 
 
+def skew(v):
+    """Cross-product matrix [v]_x, so that skew(v) @ w = np.cross(v, w)."""
+    return np.array([[0.0, -v[2], v[1]],
+                     [v[2], 0.0, -v[0]],
+                     [-v[1], v[0], 0.0]])
+
+
 def triangulate_dlt(x_list, P_list):
     """Triangulate N points seen in n >= 2 views with the linear DLT method (H&Z sec. 12.2).
 
@@ -42,3 +49,29 @@ def triangulate_dlt(x_list, P_list):
     _, _, Vt = np.linalg.svd(A)         # batched over the first axis
     X = Vt[:, -1, :].T                  # last row of each V^T -> (4, N)
     return pflat(X)
+
+
+def sampson_error(E, x1, x2):
+    """Sampson distance of each match to the epipolar geometry x2^T E x1 = 0 (H&Z sec. 11.4.3).
+
+        d = |x2^T E x1| / sqrt((E x1)_1^2 + (E x1)_2^2 + (E^T x2)_1^2 + (E^T x2)_2^2)
+
+    A first-order approximation of how far the two points must move (jointly, in both
+    images) to satisfy the epipolar constraint exactly. E x1 is the epipolar line of x1 in
+    image 2 and E^T x2 the line of x2 in image 1; their first two entries are the line normals.
+    The scale of E cancels between numerator and denominator.
+
+    Works in normalised coordinates, so d is in normalised units; multiply by f for pixels.
+    E may be a stack (M, 3, 3) to score several candidate solutions at once.
+
+    Parameters
+        E      : (3, 3) or (M, 3, 3) essential matrix / matrices
+        x1, x2 : (3, N) matching points in normalised coordinates K^-1 x
+    Returns
+        d : (N,) or (M, N) Sampson distances
+    """
+    Ex1 = E @ x1                             # (..., 3, N) epipolar lines in image 2
+    Etx2 = np.swapaxes(E, -1, -2) @ x2       # (..., 3, N) epipolar lines in image 1
+    algebraic = np.sum(x2 * Ex1, axis=-2)    # x2^T E x1 for each match
+    denom = Ex1[..., 0, :]**2 + Ex1[..., 1, :]**2 + Etx2[..., 0, :]**2 + Etx2[..., 1, :]**2
+    return np.abs(algebraic) / np.sqrt(denom)
