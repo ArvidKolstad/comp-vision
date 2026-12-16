@@ -283,6 +283,7 @@ code/
 │   ├── io.py               # video/frame loading, undistortion
 │   ├── features.py         # SIFT, matching, caching, RoMa v2 wrapper
 │   ├── geometry.py         # E estimation, pose from E, triangulation, robust pose
+│   ├── initialisation.py   # two-view initialisation: pair test (E vs H, parallax, cheirality), scale
 │   ├── lm.py               # generic Levenberg–Marquardt solver
 │   ├── map.py              # keyframes, map points, observations
 │   ├── tracking.py         # per-frame tracking loop

@@ -1,8 +1,8 @@
 import cv2
 import numpy as np
 
-from slam.geometry import (estimate_E, pflat, pose_from_E, sampson_error, skew,
-                           triangulate_dlt)
+from slam.geometry import (estimate_E, pflat, pose_from_E, reprojection_error, sampson_error,
+                           skew, triangulate_dlt, triangulation_angle)
 from synthetic import make_scene
 
 
@@ -178,3 +178,15 @@ def test_pose_from_E_small_baseline_rotation_ok_translation_unreliable():
     R, _, _, in_front, _ = pose_from_E(E, s.x_norm[0][:, inl], s.x_norm[1][:, inl])
     assert rotation_error_deg(R, s.R[1]) < 2.0
     assert in_front.mean() < 0.9
+
+
+def test_triangulation_angle_45_degrees():
+    X = np.array([[0.0], [0.0], [1.0], [1.0]])
+    angle = triangulation_angle(X, np.zeros(3), np.array([1.0, 0.0, 0.0]))
+    assert np.allclose(angle, 45.0)
+
+
+def test_reprojection_error_zero_without_noise():
+    s = make_scene()
+    for i in range(2):
+        assert np.allclose(reprojection_error(s.P(i, normalised=True), s.X, s.x_norm[i], s.K[0, 0]), 0.0)

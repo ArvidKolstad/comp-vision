@@ -52,6 +52,28 @@ def triangulate_dlt(x_list, P_list):
     return pflat(X)
 
 
+def triangulation_angle(X, C1, C2):
+    """Angle in degrees at each point X between the rays from camera centres C1 and C2.
+
+        cos(a) = (X - C1) . (X - C2) / (|X - C1| |X - C2|)
+
+    Small angles mean nearly parallel rays and a poorly determined depth.
+    X : (4, N) points with last coordinate 1; C1, C2 : (3,) camera centres (C = -R^T t).
+    """
+    r1 = X[:3] - C1[:, None]
+    r2 = X[:3] - C2[:, None]
+    cos_a = np.sum(r1 * r2, axis=0) / (np.linalg.norm(r1, axis=0) * np.linalg.norm(r2, axis=0))
+    return np.degrees(np.arccos(np.clip(cos_a, -1.0, 1.0)))
+
+
+def reprojection_error(P, X, x, f):
+    """Distance in pixels between the projection of X and the observed points x.
+
+    P : (3, 4) camera in normalised coordinates, X : (4, N), x : (3, N) normalised points,
+    f : focal length, converting normalised units to pixels.
+    """
+    return np.linalg.norm(pflat(P @ X)[:2] - x[:2], axis=0) * f
+
 def sampson_error(E, x1, x2):
     """Sampson distance of each match to the epipolar geometry x2^T E x1 = 0 (H&Z sec. 11.4.3).
 
