@@ -293,6 +293,7 @@ code/
 │   └── render.py           # (optional) AR cube rendering, output video
 ├── scripts/
 │   ├── calibrate.py
+│   ├── init_demo.py        # M1: two-view initialisation on a TUM sequence + plots + ground-truth check
 │   ├── run_slam.py         # main entry: python scripts/run_slam.py --seq kitchen --config ...
 │   ├── run_colmap_reference.py
 │   └── run_experiment.py

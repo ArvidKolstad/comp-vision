@@ -1,8 +1,8 @@
 import numpy as np
 
+from slam.evaluation import rotation_error_deg
 from slam.initialisation import try_initialise
 from synthetic import make_scene
-from test_geometry import rotation_error_deg
 
 
 def run(**scene_kwargs):

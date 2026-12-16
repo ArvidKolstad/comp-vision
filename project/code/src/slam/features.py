@@ -26,7 +26,7 @@ def detect_sift(img_gray, n_features=2000, contrast_threshold=0.04, rootsift=Tru
     """
     sift = cv2.SIFT_create(nfeatures=n_features, contrastThreshold=contrast_threshold)
     keypoints, desc = sift.detectAndCompute(img_gray, None)
-    if desc is None or len(keypoints) == 0:      # no keypoints at all, e.g. a blank wall
+    if desc is None or len(keypoints) == 0:  # no keypoints at all, e.g. a blank wall
         return np.zeros((2, 0)), np.zeros((0, 128), dtype=np.float32)
     kp_px = np.array([kp.pt for kp in keypoints], dtype=float).T
     if rootsift:
@@ -50,8 +50,14 @@ def match_descriptors(desc_a, desc_b, ratio=0.8, mutual=True):
     if len(desc_a) < 2 or len(desc_b) < 2:
         return np.zeros((0, 2), dtype=int)
     bf = cv2.BFMatcher(cv2.NORM_L2)
-    pairs = np.array([(m.queryIdx, m.trainIdx) for m, n in bf.knnMatch(desc_a, desc_b, k=2)
-                      if m.distance < ratio * n.distance], dtype=int).reshape(-1, 2)
+    pairs = np.array(
+        [
+            (m.queryIdx, m.trainIdx)
+            for m, n in bf.knnMatch(desc_a, desc_b, k=2)
+            if m.distance < ratio * n.distance
+        ],
+        dtype=int,
+    ).reshape(-1, 2)
     if mutual and len(pairs):
         best_a_for_b = np.empty(len(desc_b), dtype=int)
         for m in bf.match(desc_b, desc_a):

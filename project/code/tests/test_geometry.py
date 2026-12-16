@@ -1,6 +1,7 @@
 import cv2
 import numpy as np
 
+from slam.evaluation import direction_error_deg, rotation_error_deg
 from slam.geometry import (estimate_E, pflat, pose_from_E, reprojection_error, sampson_error,
                            skew, triangulate_dlt, triangulation_angle)
 from synthetic import make_scene
@@ -121,17 +122,6 @@ def test_estimate_E_planar_scene_is_ambiguous():
     E, inl = estimate_E(s.x_norm[0], s.x_norm[1], f)
     n_true = np.sum(sampson_error(true_E(s), s.x_norm[0], s.x_norm[1]) * f < 2.0)
     assert inl.sum() >= 0.9 * n_true
-
-
-def rotation_error_deg(R, R_true):
-    """Angle of the rotation R_true^T R, from trace = 1 + 2 cos(angle)."""
-    return np.degrees(np.arccos(np.clip((np.trace(R_true.T @ R) - 1) / 2, -1.0, 1.0)))
-
-
-def direction_error_deg(t, t_true):
-    """Angle between two translation directions (the scale is unknown)."""
-    c = t @ t_true / (np.linalg.norm(t) * np.linalg.norm(t_true))
-    return np.degrees(np.arccos(np.clip(c, -1.0, 1.0)))
 
 
 def test_pose_from_E_noise_free_is_exact():
