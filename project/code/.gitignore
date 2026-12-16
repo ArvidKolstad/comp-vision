@@ -11,6 +11,9 @@ data/**/*.mp4
 data/**/frames/
 data/**/cache/
 
+# Public datasets (TUM RGB-D): images, depth and ground truth, re-downloadable
+data/tum_*/
+
 # Generated results (regenerate with scripts/run_experiment.py)
 results/*
 !results/.gitkeep
