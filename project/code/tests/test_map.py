@@ -1,0 +1,94 @@
+import numpy as np
+import pytest
+
+from slam.initialisation import try_initialise
+from slam.map import Map, map_from_initialisation
+from synthetic import make_scene
+
+
+def links_consistent(m):
+    """Both directions of every keypoint <-> point link agree."""
+    for kf in m.keyframes:
+        for i in np.flatnonzero(kf.point_ids >= 0):
+            if m.points[kf.point_ids[i]].observations.get(kf.id) != i:
+                return False
+    for p in m.points.values():
+        for kf_id, i in p.observations.items():
+            if m.keyframes[kf_id].point_ids[i] != p.id:
+                return False
+    return True
+
+
+def synthetic_map():
+    """Initialise on a synthetic scene where keypoint i in both images is scene point i."""
+    s = make_scene(n_points=300, noise_px=1.0, outlier_frac=0.2)
+    result, info = try_initialise(s.x_norm[0], s.x_norm[1], s.K[0, 0])
+    assert result is not None, info["reason"]
+    rng = np.random.default_rng(0)
+    desc = [rng.random((300, 128)).astype(np.float32) for _ in range(2)]
+    pairs = np.stack([np.arange(300), np.arange(300)], axis=1)
+    m = map_from_initialisation(result, 0, 1, s.x_px[0][:2], desc[0], s.x_px[1][:2], desc[1], pairs)
+    return m, result
+
+
+def test_map_from_initialisation():
+    m, result = synthetic_map()
+    assert len(m.keyframes) == 2 and len(m.points) == len(result["idx"])
+    assert np.allclose(m.keyframes[0].R, np.eye(3)) and np.allclose(m.keyframes[0].t, 0.0)
+    assert np.allclose(m.keyframes[1].R, result["R"])
+    assert links_consistent(m)
+    X = np.array([p.X for p in m.points.values()]).T
+    assert np.allclose(X, result["X"][:3])
+
+
+def test_add_observation_links_both_ways_and_rejects_double_links():
+    m = Map()
+    kp, desc = np.zeros((2, 5)), np.eye(5, 128, dtype=np.float32)
+    k0 = m.add_keyframe(0, np.eye(3), np.zeros(3), kp, desc)
+    k1 = m.add_keyframe(5, np.eye(3), np.zeros(3), kp, desc)
+    p = m.add_point([0.0, 0.0, 1.0], [(k0, 2)])
+    m.add_observation(p, k1, 4)
+    assert m.keyframes[k1].point_ids[4] == p and m.points[p].observations == {k0: 2, k1: 4}
+    q = m.add_point([1.0, 0.0, 1.0], [])
+    with pytest.raises(ValueError):
+        m.add_observation(q, k0, 2)       # keypoint 2 already shows point p
+    with pytest.raises(ValueError):
+        m.add_observation(p, k0, 3)       # p is already seen in keyframe 0
+    assert links_consistent(m)
+
+
+def test_point_descriptor_is_from_newest_keyframe():
+    m = Map()
+    kp, rng = np.zeros((2, 3)), np.random.default_rng(1)
+    descs = [rng.random((3, 128)).astype(np.float32) for _ in range(3)]
+    ids = [m.add_keyframe(f, np.eye(3), np.zeros(3), kp, d) for f, d in enumerate(descs)]
+    p = m.add_point([0.0, 0.0, 1.0], [(ids[1], 0)])
+    assert np.array_equal(m.points[p].desc, descs[1][0])
+    m.add_observation(p, ids[0], 1)       # older keyframe: descriptor unchanged
+    assert np.array_equal(m.points[p].desc, descs[1][0])
+    m.add_observation(p, ids[2], 2)       # newer keyframe: descriptor updated
+    assert np.array_equal(m.points[p].desc, descs[2][2])
+
+
+def test_remove_point_unlinks_everywhere():
+    m, _ = synthetic_map()
+    pid = next(iter(m.points))
+    observations = dict(m.points[pid].observations)
+    m.remove_point(pid)
+    assert pid not in m.points
+    for kf_id, i in observations.items():
+        assert m.keyframes[kf_id].point_ids[i] == -1
+    assert links_consistent(m)
+
+
+def test_local_points_only_from_recent_keyframes():
+    m = Map()
+    kp, desc = np.zeros((2, 4)), np.random.default_rng(2).random((4, 128)).astype(np.float32)
+    k = [m.add_keyframe(f, np.eye(3), np.zeros(3), kp, desc) for f in range(3)]
+    m.add_point([0.0, 0.0, 1.0], [(k[0], 0)])                      # only the oldest keyframe
+    shared = m.add_point([1.0, 0.0, 1.0], [(k[1], 1), (k[2], 1)])  # both recent keyframes
+    new = m.add_point([2.0, 0.0, 1.0], [(k[2], 2)])
+    ids, X, d = m.local_points(2)
+    assert sorted(ids) == sorted([shared, new])                     # each once, old one excluded
+    assert X.shape == (4, 2) and np.allclose(X[3], 1.0) and d.shape == (2, 128)
+    assert np.allclose(X[:3, list(ids).index(new)], [2.0, 0.0, 1.0])
