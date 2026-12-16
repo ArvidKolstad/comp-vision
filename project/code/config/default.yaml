@@ -9,3 +9,12 @@ init:                         # two-view initialisation (src/slam/initialisation
   min_median_angle_deg: 1.0   # reject if the median triangulation angle is smaller
   min_point_angle_deg: 0.5    # keep only points with at least this triangulation angle
   min_points: 50              # good points needed to accept the pair
+
+features:                     # SIFT detection (src/slam/features.py, detect_sift)
+  n_features: 2000            # strongest keypoints kept per frame (raise for 1080p)
+  contrast_threshold: 0.04    # OpenCV default; lower finds more (weaker) points on plain surfaces
+  rootsift: true              # RootSIFT descriptors (Arandjelovic & Zisserman 2012)
+
+matching:                     # descriptor matching (match_descriptors)
+  ratio: 0.8                  # Lowe's ratio test, d1 < ratio * d2
+  mutual: true                # keep only matches that agree in both directions
