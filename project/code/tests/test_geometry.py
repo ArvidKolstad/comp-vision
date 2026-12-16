@@ -1,9 +1,10 @@
 import cv2
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from slam.evaluation import direction_error_deg, rotation_error_deg
 from slam.geometry import (estimate_E, pflat, pose_from_E, reprojection_error, sampson_error,
-                           skew, triangulate_dlt, triangulation_angle)
+                           skew, so3_exp, triangulate_dlt, triangulation_angle)
 from synthetic import make_scene
 
 
@@ -180,3 +181,16 @@ def test_reprojection_error_zero_without_noise():
     s = make_scene()
     for i in range(2):
         assert np.allclose(reprojection_error(s.P(i, normalised=True), s.X, s.x_norm[i], s.K[0, 0]), 0.0)
+
+
+def test_so3_exp_is_rotation_and_matches_scipy():
+    w = np.array([0.3, -1.2, 0.5])
+    R = so3_exp(w)
+    assert np.allclose(R.T @ R, np.eye(3)) and np.isclose(np.linalg.det(R), 1.0)
+    assert np.allclose(R, Rotation.from_rotvec(w).as_matrix())
+
+
+def test_so3_exp_90_degrees_about_z_and_tiny_angle():
+    assert np.allclose(so3_exp(np.array([0.0, 0.0, np.pi / 2])), [[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    w = np.array([1e-12, -2e-12, 3e-12])
+    assert np.allclose(so3_exp(w), np.eye(3) + skew(w))

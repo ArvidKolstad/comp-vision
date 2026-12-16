@@ -18,3 +18,7 @@ features:                     # SIFT detection (src/slam/features.py, detect_sif
 matching:                     # descriptor matching (match_descriptors)
   ratio: 0.8                  # Lowe's ratio test, d1 < ratio * d2
   mutual: true                # keep only matches that agree in both directions
+
+tracking:                     # per-frame pose (src/slam/tracking.py, bundle_adjustment.refine_pose)
+  huber_px: 2.0               # Huber threshold of the robust pose refinement, pixels
+  lm_max_iter: 20             # Levenberg-Marquardt iterations for one pose

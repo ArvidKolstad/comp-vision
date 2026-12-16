@@ -15,9 +15,21 @@ def pflat(x):
 
 def skew(v):
     """Cross-product matrix [v]_x, so that skew(v) @ w = np.cross(v, w)."""
-    return np.array([[0.0, -v[2], v[1]],
-                     [v[2], 0.0, -v[0]],
-                     [-v[1], v[0], 0.0]])
+    return np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
+
+
+def so3_exp(w):
+    """Rotation matrix exp([w]_x) for a rotation vector w (axis times angle), Rodrigues' formula:
+
+        exp([w]_x) = I + (sin a / a) [w]_x + ((1 - cos a) / a^2) [w]_x^2,   a = |w|
+
+    For tiny angles the first-order form I + [w]_x avoids dividing by zero.
+    """
+    a = np.linalg.norm(w)
+    W = skew(w)
+    if a < 1e-10:
+        return np.eye(3) + W
+    return np.eye(3) + (np.sin(a) / a) * W + ((1 - np.cos(a)) / a**2) * (W @ W)
 
 
 def triangulate_dlt(x_list, P_list):
@@ -45,10 +57,10 @@ def triangulate_dlt(x_list, P_list):
         # (N, 1) * (1, 4) - (1, 4) broadcasts to one (N, 4) row per point
         rows.append(x[0][:, None] * P[2] - P[0])
         rows.append(x[1][:, None] * P[2] - P[1])
-    A = np.stack(rows, axis=1)          # (N, 2n, 4)
+    A = np.stack(rows, axis=1)  # (N, 2n, 4)
 
-    _, _, Vt = np.linalg.svd(A)         # batched over the first axis
-    X = Vt[:, -1, :].T                  # last row of each V^T -> (4, N)
+    _, _, Vt = np.linalg.svd(A)  # batched over the first axis
+    X = Vt[:, -1, :].T  # last row of each V^T -> (4, N)
     return pflat(X)
 
 
@@ -62,7 +74,9 @@ def triangulation_angle(X, C1, C2):
     """
     r1 = X[:3] - C1[:, None]
     r2 = X[:3] - C2[:, None]
-    cos_a = np.sum(r1 * r2, axis=0) / (np.linalg.norm(r1, axis=0) * np.linalg.norm(r2, axis=0))
+    cos_a = np.sum(r1 * r2, axis=0) / (
+        np.linalg.norm(r1, axis=0) * np.linalg.norm(r2, axis=0)
+    )
     return np.degrees(np.arccos(np.clip(cos_a, -1.0, 1.0)))
 
 
@@ -73,6 +87,7 @@ def reprojection_error(P, X, x, f):
     f : focal length, converting normalised units to pixels.
     """
     return np.linalg.norm(pflat(P @ X)[:2] - x[:2], axis=0) * f
+
 
 def sampson_error(E, x1, x2):
     """Sampson distance of each match to the epipolar geometry x2^T E x1 = 0 (H&Z sec. 11.4.3).
@@ -93,10 +108,15 @@ def sampson_error(E, x1, x2):
     Returns
         d : (N,) or (M, N) Sampson distances
     """
-    Ex1 = E @ x1                             # (..., 3, N) epipolar lines in image 2
-    Etx2 = np.swapaxes(E, -1, -2) @ x2       # (..., 3, N) epipolar lines in image 1
-    algebraic = np.sum(x2 * Ex1, axis=-2)    # x2^T E x1 for each match
-    denom = Ex1[..., 0, :]**2 + Ex1[..., 1, :]**2 + Etx2[..., 0, :]**2 + Etx2[..., 1, :]**2
+    Ex1 = E @ x1  # (..., 3, N) epipolar lines in image 2
+    Etx2 = np.swapaxes(E, -1, -2) @ x2  # (..., 3, N) epipolar lines in image 1
+    algebraic = np.sum(x2 * Ex1, axis=-2)  # x2^T E x1 for each match
+    denom = (
+        Ex1[..., 0, :] ** 2
+        + Ex1[..., 1, :] ** 2
+        + Etx2[..., 0, :] ** 2
+        + Etx2[..., 1, :] ** 2
+    )
     return np.abs(algebraic) / np.sqrt(denom)
 
 
@@ -118,10 +138,16 @@ def estimate_E(x1, x2, f, thr_px=2.0, prob=0.999):
         inliers : (N,) bool
     """
     N = x1.shape[1]
-    if N < 5:                                   # OpenCV raises an error below the minimal 5
+    if N < 5:  # OpenCV raises an error below the minimal 5
         return None, np.zeros(N, dtype=bool)
-    E, mask = cv2.findEssentialMat(x1[:2].T, x2[:2].T, np.eye(3), method=cv2.USAC_ACCURATE,
-                                   prob=prob, threshold=thr_px / f)
+    E, mask = cv2.findEssentialMat(
+        x1[:2].T,
+        x2[:2].T,
+        np.eye(3),
+        method=cv2.USAC_ACCURATE,
+        prob=prob,
+        threshold=thr_px / f,
+    )
     if E is None:
         return None, np.zeros(N, dtype=bool)
     return E, mask.ravel().astype(bool)
@@ -149,8 +175,8 @@ def pose_from_E(E, x1, x2):
         counts   : (4,) number of points in front for each candidate (diagnostics)
     """
     U, _, Vt = np.linalg.svd(E)
-    if np.linalg.det(U) < 0:        # flipping a sign only changes the sign of E, and
-        U = -U                      # makes U W V^T a rotation instead of a reflection
+    if np.linalg.det(U) < 0:  # flipping a sign only changes the sign of E, and
+        U = -U  # makes U W V^T a rotation instead of a reflection
     if np.linalg.det(Vt) < 0:
         Vt = -Vt
     W = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
