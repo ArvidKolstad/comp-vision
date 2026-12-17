@@ -9,19 +9,40 @@ import yaml
 from scipy.spatial.transform import Rotation
 
 
-def load_tum_sequence(seq_dir):
-    """Frames of a TUM RGB-D sequence from its rgb.txt, as a list of (timestamp, image path).
+def read_frame_list(path):
+    """Frame list file as a list of (timestamp, image path); frame id = position in the list.
 
-    rgb.txt has comment lines starting with '#' and otherwise one 'timestamp filename' per line.
+    The format is TUM's rgb.txt: comment lines start with '#', otherwise one 'timestamp filename'
+    per line, the filename relative to the file's folder.
     """
-    seq_dir = Path(seq_dir)
+    path = Path(path)
     frames = []
-    for line in (seq_dir / "rgb.txt").read_text().splitlines():
+    for line in path.read_text().splitlines():
         if line.startswith("#") or not line.strip():
             continue
         stamp, name = line.split()
-        frames.append((float(stamp), seq_dir / name))
+        frames.append((float(stamp), path.parent / name))
     return frames
+
+
+def load_tum_sequence(seq_dir):
+    """Frames of a TUM RGB-D sequence from its rgb.txt, as a list of (timestamp, image path)."""
+    return read_frame_list(Path(seq_dir) / "rgb.txt")
+
+
+def load_sequence(seq_dir):
+    """Frames of any sequence: frames.txt (our own videos, see scripts/extract_frames.py) if it
+    exists, otherwise a TUM rgb.txt. Same format, list of (timestamp, image path)."""
+    seq_dir = Path(seq_dir)
+    own = seq_dir / "frames.txt"
+    return read_frame_list(own) if own.exists() else load_tum_sequence(seq_dir)
+
+
+def find_calibration(seq_dir, fallback):
+    """The sequence's own calib.yaml (written for undistorted frames by extract_frames.py) if it
+    exists, otherwise fallback (e.g. the TUM camera)."""
+    own = Path(seq_dir) / "calib.yaml"
+    return own if own.exists() else Path(fallback)
 
 
 def load_gray(path):
@@ -56,6 +77,18 @@ def load_tum_groundtruth(seq_dir):
         Path(seq_dir) / "groundtruth.txt"
     )  # loadtxt skips the '#' comment lines
     return data[:, 0], Rotation.from_quat(data[:, 4:8]).as_matrix(), data[:, 1:4]
+
+
+def load_groundtruth_index(seq_dir, frames):
+    """Ground truth for the frames, if the sequence has a TUM groundtruth.txt (our videos do not).
+
+    Returns gt_idx (len(frames),) = row of each frame's ground-truth pose or -1, and R_wc, p_wc as
+    in load_tum_groundtruth (empty without ground truth, so every gt_idx is -1).
+    """
+    if not (Path(seq_dir) / "groundtruth.txt").exists():
+        return np.full(len(frames), -1), np.zeros((0, 3, 3)), np.zeros((0, 3))
+    stamps, R_wc, p_wc = load_tum_groundtruth(seq_dir)
+    return associate([stamp for stamp, _ in frames], stamps), R_wc, p_wc
 
 
 def associate(stamps, ref_stamps, max_dt=0.02):
@@ -108,9 +141,10 @@ def load_colmap_trajectory(model_dir, names):
 
 
 def read_video(path, step=1):
-    """Yield (frame index, BGR image) for every step-th frame of a video.
+    """Yield (frame index, timestamp in s, BGR image) for every step-th frame of a video.
 
-    The index counts every frame of the video, so frame ids mean the same whatever the step.
+    The index counts every frame of the video, so frame ids mean the same whatever the step. The
+    timestamp is the video's own (phone frame rates are not exactly 30.000 fps).
     Calibration and frame extraction both read through here, so they see the images the same way
     (OpenCV applies the phone's rotation flag by default).
     """
@@ -120,8 +154,48 @@ def read_video(path, step=1):
     k = 0
     while cap.grab():
         if k % step == 0:
+            stamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000     # of the frame just grabbed
             ok, img = cap.retrieve()
             if ok:
-                yield k, img
+                yield k, stamp, img
         k += 1
     cap.release()
+
+
+def undistortion_maps(K, dist, image_size):
+    """Pixel maps that remove the lens distortion, and the camera matrix K_new of the result.
+
+    getOptimalNewCameraMatrix with alpha = 0 scales the result so that every output pixel has a
+    source pixel (no black borders, whose straight edges would give SIFT false corners): zoomed
+    out for barrel distortion, in for pincushion. Horizontal and vertical are fitted separately,
+    so fx and fy of K_new may differ a little. The undistorted frames are then ideal pinhole
+    images with K_new and no distortion.
+    """
+    K_new, _ = cv2.getOptimalNewCameraMatrix(K, dist, image_size, 0)
+    map_x, map_y = cv2.initUndistortRectifyMap(K, dist, None, K_new, image_size, cv2.CV_32FC1)
+    return K_new, map_x, map_y
+
+
+def extract_frames(video, seq_dir, K, dist, image_size, step=1, quality=95):
+    """Undistorted frames of a video, written as seq_dir/frames/<frame number>.jpg, plus
+    seq_dir/frames.txt (layout of TUM's rgb.txt, read by load_sequence) and seq_dir/calib.yaml
+    (K_new of the undistorted frames, dist = 0, read by find_calibration). Returns n frames, K_new.
+    """
+    seq_dir = Path(seq_dir)
+    (seq_dir / "frames").mkdir(parents=True, exist_ok=True)
+    K_new, map_x, map_y = undistortion_maps(K, dist, image_size)
+    lines = [f"# frames of {Path(video).name}, undistorted", "# timestamp filename"]
+    for k, stamp, img in read_video(video, step):
+        if img.shape[1::-1] != tuple(image_size):
+            raise ValueError(f"frame {k} is {img.shape[1]}x{img.shape[0]}, the calibration is for "
+                             f"{image_size[0]}x{image_size[1]}: record with the calibration's settings")
+        name = f"frames/{k:06d}.jpg"
+        cv2.imwrite(str(seq_dir / name), cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR),
+                    [cv2.IMWRITE_JPEG_QUALITY, quality])
+        lines.append(f"{stamp:.6f} {name}")
+    (seq_dir / "frames.txt").write_text("\n".join(lines) + "\n")
+    (seq_dir / "calib.yaml").write_text(
+        f"# undistorted frames of {Path(video).name}\n"
+        + yaml.safe_dump({"K": K_new.round(4).tolist(), "dist": [0.0] * 5,
+                          "image_size": list(image_size)}, default_flow_style=None, sort_keys=False))
+    return len(lines) - 2, K_new

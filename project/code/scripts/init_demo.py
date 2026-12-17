@@ -21,11 +21,11 @@ from slam.evaluation import direction_error_deg, relative_pose, rotation_error_d
 from slam.features import load_or_detect, match_descriptors, normalise_points
 from slam.initialisation import try_initialise
 from slam.io import (
-    associate,
+    find_calibration,
     load_calibration,
     load_gray,
-    load_tum_groundtruth,
-    load_tum_sequence,
+    load_groundtruth_index,
+    load_sequence,
 )
 
 ROOT = (
@@ -108,7 +108,7 @@ def main():
         description="Two-view initialisation on a TUM sequence."
     )
     parser.add_argument("--seq", required=True, help="folder name under data/")
-    parser.add_argument("--calib", default="data/calib/tum_fr3.yaml")
+    parser.add_argument("--calib", help="default: data/<seq>/calib.yaml, else the TUM camera")
     parser.add_argument("--config", default="config/default.yaml")
     parser.add_argument(
         "--start", type=int, help="reference frame (default: first with ground truth)"
@@ -120,10 +120,9 @@ def main():
 
     seq_dir = ROOT / "data" / args.seq
     cfg = yaml.safe_load((ROOT / args.config).read_text())
-    K, _, _ = load_calibration(ROOT / args.calib)
-    frames = load_tum_sequence(seq_dir)
-    gt_stamps, R_wc, p_wc = load_tum_groundtruth(seq_dir)
-    gt_idx = associate([stamp for stamp, _ in frames], gt_stamps)
+    K, _, _ = load_calibration(ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml")))
+    frames = load_sequence(seq_dir)
+    gt_idx, R_wc, p_wc = load_groundtruth_index(seq_dir, frames)   # all -1 without ground truth
     start = args.start if args.start is not None else int(np.argmax(gt_idx >= 0))
     out = ROOT / "results" / "init_demo" / args.seq
     out.mkdir(parents=True, exist_ok=True)

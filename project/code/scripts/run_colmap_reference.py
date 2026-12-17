@@ -21,7 +21,7 @@ import numpy as np
 import pycolmap
 import yaml
 
-from slam.io import load_calibration, load_colmap_trajectory, load_tum_sequence
+from slam.io import find_calibration, load_calibration, load_colmap_trajectory, load_sequence
 
 ROOT = Path(__file__).resolve().parents[1]  # the code/ folder, wherever the script is run from
 
@@ -29,15 +29,15 @@ ROOT = Path(__file__).resolve().parents[1]  # the code/ folder, wherever the scr
 def main():
     parser = argparse.ArgumentParser(description="COLMAP reference reconstruction.")
     parser.add_argument("--seq", required=True, help="folder name under the data folder")
-    parser.add_argument("--calib", default="data/calib/tum_fr3.yaml")
+    parser.add_argument("--calib", help="default: data/<seq>/calib.yaml, else the TUM camera")
     parser.add_argument("--config", default="config/default.yaml")
     parser.add_argument("--data-dir", default=ROOT / "data", type=Path)
     parser.add_argument("--out-dir", default=ROOT / "results" / "colmap", type=Path)
     args = parser.parse_args()
 
     cfg = yaml.safe_load((ROOT / args.config).read_text())["colmap"]
-    K, _, _ = load_calibration(ROOT / args.calib)
     seq_dir = args.data_dir / args.seq
+    K, _, _ = load_calibration(ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml")))
     out = args.out_dir / args.seq
     out.mkdir(parents=True, exist_ok=True)
     # COLMAP adds to an existing database and model folder, so start from scratch each run.
@@ -45,7 +45,7 @@ def main():
     shutil.rmtree(out / "sparse", ignore_errors=True)
     (out / "sparse").mkdir()
 
-    names = [str(path.relative_to(seq_dir)) for _, path in load_tum_sequence(seq_dir)]
+    names = [str(path.relative_to(seq_dir)) for _, path in load_sequence(seq_dir)]
     used = names[:: cfg["frame_step"]]
     device = getattr(pycolmap.Device, cfg["device"])
     pycolmap.set_random_seed(cfg["seed"])

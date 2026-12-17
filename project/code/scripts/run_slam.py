@@ -1,5 +1,5 @@
-"""The whole pipeline on a TUM sequence: initialise, then per frame track -> keyframe decision ->
-mapping, and compare the trajectory with the ground truth.
+"""The whole pipeline on a sequence (TUM, or our own video after extract_frames.py): initialise,
+then per frame track -> keyframe decision -> mapping, and compare with the ground truth if there is one.
 
     uv run python scripts/run_slam.py --seq tum_fr3_structure_texture_far
 
@@ -29,13 +29,7 @@ from init_demo import find_initial_pair  # scripts/ is on sys.path when this fil
 from slam.bundle_adjustment import local_ba
 from slam.evaluation import relative_motion, relative_pose, rotation_error_deg
 from slam.features import load_or_detect
-from slam.io import (
-    associate,
-    load_calibration,
-    load_gray,
-    load_tum_groundtruth,
-    load_tum_sequence,
-)
+from slam.io import find_calibration, load_calibration, load_gray, load_groundtruth_index, load_sequence
 from slam.map import map_from_initialisation
 from slam.mapping import insert_keyframe, need_keyframe
 from slam.tracking import track_frame
@@ -106,9 +100,9 @@ def plot_map(X, C_kf, s, path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Tracking + mapping on a TUM sequence.")
+    parser = argparse.ArgumentParser(description="Tracking + mapping on a sequence.")
     parser.add_argument("--seq", required=True, help="folder name under data/")
-    parser.add_argument("--calib", default="data/calib/tum_fr3.yaml")
+    parser.add_argument("--calib", help="default: data/<seq>/calib.yaml, else the TUM camera")
     parser.add_argument("--config", default="config/default.yaml")
     parser.add_argument("--start", type=int, help="reference frame (default: first with ground truth)")
     parser.add_argument("--max-frames", type=int, default=150, help="init search window")
@@ -121,11 +115,10 @@ def main():
     cache = seq_dir / "cache"
     cfg = yaml.safe_load((ROOT / args.config).read_text())
     mc = cfg["mapping"]
-    K, _, _ = load_calibration(ROOT / args.calib)
-    frames = load_tum_sequence(seq_dir)
-    gt_stamps, R_wc, p_wc = load_tum_groundtruth(seq_dir)
-    gt_idx = associate([stamp for stamp, _ in frames], gt_stamps)
-    start = args.start if args.start is not None else int(np.argmax(gt_idx >= 0))
+    K, _, _ = load_calibration(ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml")))
+    frames = load_sequence(seq_dir)
+    gt_idx, R_wc, p_wc = load_groundtruth_index(seq_dir, frames)   # all -1 without ground truth
+    start = args.start if args.start is not None else int(np.argmax(gt_idx >= 0))   # 0 without
     out = args.out or ROOT / "results" / "run_slam" / args.seq
     bc = cfg["ba"]
     ba_mode = args.ba or bc["mode"]
@@ -145,9 +138,11 @@ def main():
 
     # Monocular scale is unknown: one factor s from the init pair turns map units into metres.
     # Nothing corrects the scale afterwards, so scale drift shows up as a growing position error.
-    a = gt_idx[start]
-    _, t_gt0 = relative_pose(R_wc[a], p_wc[a], R_wc[gt_idx[k0]], p_wc[gt_idx[k0]])
-    s = np.linalg.norm(t_gt0) / np.linalg.norm(init["t"])
+    # Without ground truth the map stays in its own units (s = 1); evaluate against COLMAP instead.
+    a, s = gt_idx[start], 1.0
+    if a >= 0 and gt_idx[k0] >= 0:
+        _, t_gt0 = relative_pose(R_wc[a], p_wc[a], R_wc[gt_idx[k0]], p_wc[gt_idx[k0]])
+        s = np.linalg.norm(t_gt0) / np.linalg.norm(init["t"])
 
     end = len(frames) if args.max_frames_run is None else min(len(frames), k0 + 1 + args.max_frames_run)
     log, traj, C_gt = [], [], []
@@ -189,7 +184,7 @@ def main():
             if row["is_keyframe"]:
                 R_rel, t_rel = np.eye(3)[None], np.zeros((1, 3))
             rel.append((kf.id, R_rel[0], t_rel[0]))
-            if gt_idx[k] >= 0:
+            if a >= 0 and gt_idx[k] >= 0:
                 # Both poses relative to camera `start`, the map's world frame; C = -R^T t.
                 R_gt, t_gt = relative_pose(R_wc[a], p_wc[a], R_wc[gt_idx[k]], p_wc[gt_idx[k]])
                 row["rot_err_deg"] = rotation_error_deg(res["R"], R_gt)
@@ -234,7 +229,7 @@ def main():
              point_ids=np.array(list(m.points)), X=X, scale=s, start=start)
 
     plot_diagnostics(log, cfg["tracking"]["min_inliers"], out / "diagnostics.png")
-    C_est = np.array([-R.T @ t for k, R, t in traj if gt_idx[k] >= 0])
+    C_est = np.array([-R.T @ t for k, R, t in traj if a >= 0 and gt_idx[k] >= 0])
     if len(C_est):
         plot_trajectory(C_est, np.array(C_gt), C_kf, s, out / "trajectory.png")
     plot_map(X, C_kf, s, out / "map_3d.png")

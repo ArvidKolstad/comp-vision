@@ -52,7 +52,7 @@ def main():
 
     found = []                                  # (frame, corners, sharpness)
     n_read, image_size, first = 0, None, None
-    for k, img in read_video(args.video, args.step):
+    for k, _, img in read_video(args.video, args.step):
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         image_size = gray.shape[::-1]           # (width, height)
         n_read += 1
