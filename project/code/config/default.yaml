@@ -38,3 +38,12 @@ mapping:                      # keyframes and new map points (src/slam/mapping.p
 
 run:                          # main loop (scripts/run_slam.py)
   max_lost: 10                # stop after this many failed frames in a row (re-initialisation = step 8)
+
+evaluation:                   # comparing a trajectory with a reference (src/slam/evaluation.py)
+  fps: 30                     # frame rate of the video, turns seconds into frame steps
+  rpe_window_s: 1.0           # RPE and scale ratio over windows of this length (proposal: per second)
+  drift_scale_window_s: 1.0   # total-drift curve: scale taken from the first seconds only
+
+colmap:                       # reference reconstruction (scripts/run_colmap_reference.py)
+  frame_step: 3               # use every n-th frame (CLAUDE.md: every 3rd-5th)
+  matching: sequential        # video: match each image with its neighbours (exhaustive = all pairs)
