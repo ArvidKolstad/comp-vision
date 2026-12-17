@@ -281,6 +281,7 @@ code/
 │   └── <sequence>/         # video, extracted frames, segments.yaml
 ├── src/slam/
 │   ├── io.py               # video/frame loading, undistortion
+│   ├── calibration.py      # checkerboard calibration (Zhang 2000 via OpenCV), board image
 │   ├── features.py         # SIFT, matching, caching, RoMa v2 wrapper
 │   ├── geometry.py         # E estimation, pose from E, triangulation, robust pose
 │   ├── initialisation.py   # two-view initialisation: pair test (E vs H, parallax, cheirality), scale

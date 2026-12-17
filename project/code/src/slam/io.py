@@ -105,3 +105,23 @@ def load_colmap_trajectory(model_dir, names):
     R = np.array([pose.rotation.matrix() for _, pose in poses])
     t = np.array([pose.translation for _, pose in poses])
     return frames, R, t
+
+
+def read_video(path, step=1):
+    """Yield (frame index, BGR image) for every step-th frame of a video.
+
+    The index counts every frame of the video, so frame ids mean the same whatever the step.
+    Calibration and frame extraction both read through here, so they see the images the same way
+    (OpenCV applies the phone's rotation flag by default).
+    """
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        raise FileNotFoundError(path)
+    k = 0
+    while cap.grab():
+        if k % step == 0:
+            ok, img = cap.retrieve()
+            if ok:
+                yield k, img
+        k += 1
+    cap.release()
