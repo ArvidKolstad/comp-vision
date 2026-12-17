@@ -20,5 +20,11 @@ matching:                     # descriptor matching (match_descriptors)
   mutual: true                # keep only matches that agree in both directions
 
 tracking:                     # per-frame pose (src/slam/tracking.py, bundle_adjustment.refine_pose)
+  n_local_keyframes: 5        # match against map points seen in the last n keyframes
+  thr_px: 2.0                 # inlier threshold on the reprojection error, pixels (scale up for 1080p)
+  min_inliers: 30             # fewer inliers = tracking lost (ORB-SLAM value)
+  ransac_iters: 1000          # cap on RANSAC samples; OpenCV stops earlier once the inlier ratio allows
+  ransac_conf: 0.999          # wanted probability of drawing at least one outlier-free sample
+  max_rounds: 3               # LM refine -> re-classify rounds, stops earlier when the inliers are stable
   huber_px: 2.0               # Huber threshold of the robust pose refinement, pixels
   lm_max_iter: 20             # Levenberg-Marquardt iterations for one pose
