@@ -17,3 +17,6 @@ data/tum_*/
 # Generated results (regenerate with scripts/run_experiment.py)
 results/*
 !results/.gitkeep
+
+# Personal notes and improvement backlog (not part of the submission)
+notes/
