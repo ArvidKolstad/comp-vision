@@ -35,3 +35,6 @@ mapping:                      # keyframes and new map points (src/slam/mapping.p
   n_keyframes: 5              # earlier keyframes to triangulate the new one against (oldest first)
   thr_px: 2.0                 # Sampson (epipolar) and reprojection threshold, pixels
   min_point_angle_deg: 1.0    # minimum triangulation angle for a new point (init keeps 0.5)
+
+run:                          # main loop (scripts/run_slam.py)
+  max_lost: 10                # stop after this many failed frames in a row (re-initialisation = step 8)
