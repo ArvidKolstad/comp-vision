@@ -15,12 +15,12 @@ import numpy as np
 @dataclass
 class Keyframe:
     id: int
-    frame: int              # index of the video frame
-    R: np.ndarray           # (3, 3) world-to-camera rotation
-    t: np.ndarray           # (3,)
-    kp_px: np.ndarray       # (2, N) keypoints in pixels
-    desc: np.ndarray        # (N, 128) descriptors
-    point_ids: np.ndarray   # (N,) map point seen at each keypoint, -1 if none
+    frame: int  # index of the video frame
+    R: np.ndarray  # (3, 3) world-to-camera rotation
+    t: np.ndarray  # (3,)
+    kp_px: np.ndarray  # (2, N) keypoints in pixels
+    desc: np.ndarray  # (N, 128) descriptors
+    point_ids: np.ndarray  # (N,) map point seen at each keypoint, -1 if none
 
     @property
     def centre(self):
@@ -31,21 +31,28 @@ class Keyframe:
 @dataclass
 class MapPoint:
     id: int
-    X: np.ndarray                                    # (3,) position in the world
-    desc: np.ndarray = None                          # (128,) used to find the point in new frames
-    observations: dict = field(default_factory=dict) # keyframe id -> keypoint index
+    X: np.ndarray  # (3,) position in the world
+    desc: np.ndarray = None  # (128,) used to find the point in new frames
+    observations: dict = field(default_factory=dict)  # keyframe id -> keypoint index
 
 
 class Map:
     def __init__(self):
-        self.keyframes = []        # never removed: loop closure must match against old ones
-        self.points = {}           # id -> MapPoint; points can be removed
+        self.keyframes = []  # never removed: loop closure must match against old ones
+        self.points = {}  # id -> MapPoint; points can be removed
         self._next_point_id = 0
 
     def add_keyframe(self, frame, R, t, kp_px, desc):
         """New keyframe with no links yet; returns its id."""
-        kf = Keyframe(len(self.keyframes), frame, R, t, kp_px, desc,
-                      np.full(kp_px.shape[1], -1, dtype=int))
+        kf = Keyframe(
+            len(self.keyframes),
+            frame,
+            R,
+            t,
+            kp_px,
+            desc,
+            np.full(kp_px.shape[1], -1, dtype=int),
+        )
         self.keyframes.append(kf)
         return kf.id
 
@@ -65,7 +72,9 @@ class Map:
         """
         kf, point = self.keyframes[kf_id], self.points[pid]
         if kf.point_ids[kp_idx] != -1 or kf_id in point.observations:
-            raise ValueError("a keypoint shows one point, and a point appears once per keyframe")
+            raise ValueError(
+                "a keypoint shows one point, and a point appears once per keyframe"
+            )
         kf.point_ids[kp_idx] = pid
         point.observations[kf_id] = kp_idx
         if kf_id == max(point.observations):
@@ -96,14 +105,18 @@ class Map:
             X    : (4, M) positions, homogeneous with last coordinate 1
             desc : (M, 128) descriptors
         """
-        ids = np.unique(np.concatenate([kf.point_ids for kf in self.keyframes[-n_keyframes:]]))
+        ids = np.unique(
+            np.concatenate([kf.point_ids for kf in self.keyframes[-n_keyframes:]])
+        )
         ids = ids[ids >= 0]
         X = np.array([self.points[p].X for p in ids]).reshape(-1, 3).T
         desc = np.array([self.points[p].desc for p in ids]).reshape(-1, 128)
         return ids, np.vstack([X, np.ones(len(ids))]), desc
 
 
-def map_from_initialisation(result, frame_a, frame_b, kp_a, desc_a, kp_b, desc_b, pairs):
+def map_from_initialisation(
+    result, frame_a, frame_b, kp_a, desc_a, kp_b, desc_b, pairs
+):
     """The first map: keyframe 0 = frame a at [I | 0], keyframe 1 = frame b at (R, t), and one
     point per accepted match. result comes from try_initialise, pairs from match_descriptors."""
     m = Map()
