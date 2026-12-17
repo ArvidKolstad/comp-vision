@@ -5,12 +5,17 @@ mapping, and compare the trajectory with the ground truth.
 
 A failed frame is skipped and the next one is tracked against the same map; after run.max_lost
 failures in a row the run stops and reports where tracking was lost (re-initialisation = step 8).
-Poses are never corrected (no bundle adjustment yet), so drift accumulates.
-Writes results/run_slam/<seq>/: log.csv, diagnostics.png, trajectory.png, map_3d.png, map.npz.
+With ba.mode local, local bundle adjustment refines the newest keyframes and their points after
+every new keyframe; local+global also adjusts all keyframes once at the end; off = no correction.
+map.npz holds two trajectories: frames/R/t as tracked (what a live system knew at that moment),
+and final_R/final_t, each frame re-attached to its reference keyframe's final, BA-refined pose
+(as ORB-SLAM saves its trajectory). Without BA the two are the same.
+Writes results/run_slam/<seq>/ (or --out): log.csv, diagnostics.png, trajectory.png, map_3d.png, map.npz.
 """
 
 import argparse
 import csv
+import time
 from pathlib import Path
 
 import matplotlib
@@ -21,7 +26,8 @@ import numpy as np
 import yaml
 
 from init_demo import find_initial_pair  # scripts/ is on sys.path when this file is run
-from slam.evaluation import relative_pose, rotation_error_deg
+from slam.bundle_adjustment import local_ba
+from slam.evaluation import relative_motion, relative_pose, rotation_error_deg
 from slam.features import load_or_detect
 from slam.io import (
     associate,
@@ -107,6 +113,8 @@ def main():
     parser.add_argument("--start", type=int, help="reference frame (default: first with ground truth)")
     parser.add_argument("--max-frames", type=int, default=150, help="init search window")
     parser.add_argument("--max-frames-run", type=int, help="stop after this many frames (default: all)")
+    parser.add_argument("--ba", choices=["off", "local", "local+global"], help="override ba.mode (E3)")
+    parser.add_argument("--out", type=Path, help="output folder (default: results/run_slam/<seq>)")
     args = parser.parse_args()
 
     seq_dir = ROOT / "data" / args.seq
@@ -118,7 +126,11 @@ def main():
     gt_stamps, R_wc, p_wc = load_tum_groundtruth(seq_dir)
     gt_idx = associate([stamp for stamp, _ in frames], gt_stamps)
     start = args.start if args.start is not None else int(np.argmax(gt_idx >= 0))
-    out = ROOT / "results" / "run_slam" / args.seq
+    out = args.out or ROOT / "results" / "run_slam" / args.seq
+    bc = cfg["ba"]
+    ba_mode = args.ba or bc["mode"]
+    ba_args = dict(huber_px=bc["huber_px"], outlier_px=bc["outlier_px"],
+                   gross_factor=bc["gross_factor"], iters=tuple(bc["iters"]))
     out.mkdir(parents=True, exist_ok=True)
 
     def features(k):
@@ -139,6 +151,7 @@ def main():
 
     end = len(frames) if args.max_frames_run is None else min(len(frames), k0 + 1 + args.max_frames_run)
     log, traj, C_gt = [], [], []
+    rel = []                  # per tracked frame: (reference keyframe id, pose relative to it)
     n_ref = None              # inliers of the first frame tracked after the last keyframe
     last_kf_frame, lost = k0, 0
     for k in range(k0 + 1, end):
@@ -146,7 +159,8 @@ def main():
         res = track_frame(m, kp_px, desc, K, **cfg["tracking"], **cfg["matching"])
         row = {key: res[key] for key in LOG_KEYS if key != "frame"}
         row = {"frame": k, **row, "is_keyframe": False, "n_new_points": 0,
-               "rot_err_deg": np.nan, "pos_err_cm": np.nan}
+               "rot_err_deg": np.nan, "pos_err_cm": np.nan, "ba_ms": np.nan, "ba_outliers": np.nan,
+               "ba_points_removed": np.nan, "ba_err_before": np.nan, "ba_err_after": np.nan}
 
         if not res["success"]:
             lost += 1
@@ -161,7 +175,20 @@ def main():
                 row["is_keyframe"] = True
                 row["n_new_points"] = sum(pair["n_new"] for pair in stats)
                 last_kf_frame, n_ref = k, None
+                if ba_mode != "off":
+                    tic = time.perf_counter()
+                    ba = local_ba(m, K, n_window=bc["n_window"], **ba_args)
+                    row.update(ba_ms=1000 * (time.perf_counter() - tic), ba_outliers=ba.get("n_outliers"),
+                               ba_points_removed=ba.get("n_points_removed"),
+                               ba_err_before=ba.get("err_px_before"), ba_err_after=ba.get("err_px_after"))
             traj.append((k, res["R"], res["t"]))
+            # The newest keyframe is this frame's reference (itself if it just became one; BA may
+            # have moved it, so take the keyframe's pose rather than the tracked one).
+            kf = m.keyframes[-1]
+            R_rel, t_rel = relative_motion(kf.R[None], kf.t[None], res["R"][None], res["t"][None])
+            if row["is_keyframe"]:
+                R_rel, t_rel = np.eye(3)[None], np.zeros((1, 3))
+            rel.append((kf.id, R_rel[0], t_rel[0]))
             if gt_idx[k] >= 0:
                 # Both poses relative to camera `start`, the map's world frame; C = -R^T t.
                 R_gt, t_gt = relative_pose(R_wc[a], p_wc[a], R_wc[gt_idx[k]], p_wc[gt_idx[k]])
@@ -171,9 +198,11 @@ def main():
 
         row["map_size"], row["n_keyframes"] = len(m.points), len(m.keyframes)
         log.append(row)
+        note = f"KF +{row['n_new_points']}" if row["is_keyframe"] else res["reason"] or ""
+        if not np.isnan(row["ba_ms"]):
+            note += f", BA {row['ba_ms']:.0f} ms, {row['ba_outliers']} outlier obs"
         print(f"{k:4d}: {row['n_inliers']:4d}/{row['n_matches']:4d} inliers, map {row['map_size']:5d}, "
-              f"rot {row['rot_err_deg']:6.2f} deg, pos {row['pos_err_cm']:6.1f} cm  "
-              f"{'KF +' + str(row['n_new_points']) if row['is_keyframe'] else res['reason'] or ''}")
+              f"rot {row['rot_err_deg']:6.2f} deg, pos {row['pos_err_cm']:6.1f} cm  {note}")
         if lost >= cfg["run"]["max_lost"]:
             print(f"\nLost: {lost} failed frames in a row, last at frame {k}")
             break
@@ -184,13 +213,22 @@ def main():
         writer.writerows(log)
     n_ok = sum(row["success"] for row in log)
     print(f"\nTracked {n_ok}/{len(log)} frames, {len(m.keyframes)} keyframes, {len(m.points)} map points")
+    if ba_mode == "local+global":
+        # Global BA: every keyframe in the window; local_window then fixes the oldest two (the gauge).
+        tic = time.perf_counter()
+        ba = local_ba(m, K, n_window=len(m.keyframes), **{**ba_args, "iters": tuple(bc["global_iters"])})
+        print(f"Global BA: {1000 * (time.perf_counter() - tic):.0f} ms, {ba}")
+    # Final trajectory: every frame re-attached to its reference keyframe's final pose,
+    # x_k = R_rel x_kf + t_rel  ->  R_k = R_rel R_kf,  t_k = R_rel t_kf + t_rel.
+    final_R = np.array([R_rel @ m.keyframes[i].R for i, R_rel, _ in rel])
+    final_t = np.array([R_rel @ m.keyframes[i].t + t_rel for i, R_rel, t_rel in rel])
 
     # Everything M3 evaluation needs, so it does not have to re-run the pipeline.
     X = np.array([p.X for p in m.points.values()]).T
     C_kf = np.array([kf.centre for kf in m.keyframes])
     np.savez(out / "map.npz",
              frames=np.array([k for k, _, _ in traj]), R=np.array([R for _, R, _ in traj]),
-             t=np.array([t for _, _, t in traj]),
+             t=np.array([t for _, _, t in traj]), final_R=final_R, final_t=final_t,
              kf_frames=np.array([kf.frame for kf in m.keyframes]),
              kf_R=np.array([kf.R for kf in m.keyframes]), kf_t=np.array([kf.t for kf in m.keyframes]),
              point_ids=np.array(list(m.points)), X=X, scale=s, start=start)

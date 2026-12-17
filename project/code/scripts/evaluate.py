@@ -30,12 +30,13 @@ ROOT = Path(__file__).resolve().parents[1]  # the code/ folder, wherever the scr
 REF_COLOUR, EST_COLOUR, SECOND_COLOUR = "#3d3d3a", "#2a78d6", "#eb6834"
 
 
-def load_trajectory(spec):
-    """(frames, R, t) from an .npz path, or from the TUM ground truth for 'tum:<seq>'."""
+def load_trajectory(spec, final=False):
+    """(frames, R, t) from an .npz path, or from the TUM ground truth for 'tum:<seq>'.
+    final=True takes our map.npz's final_R / final_t (frames re-attached to BA-refined keyframes)."""
     if spec.startswith("tum:"):
         return load_tum_trajectory(ROOT / "data" / spec[4:])
     d = np.load(spec)
-    return d["frames"], d["R"], d["t"]
+    return (d["frames"], d["final_R"], d["final_t"]) if final else (d["frames"], d["R"], d["t"])
 
 
 def write_csv(path, rows):
@@ -91,6 +92,8 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--name", help="label for metrics.csv and the plots (default: est vs ref)")
     parser.add_argument("--units-scale", type=float, help="multiply reference units by this (to metres)")
+    parser.add_argument("--final", action="store_true",
+                        help="evaluate --est's final trajectory (after BA) instead of the one as tracked")
     parser.add_argument("--config", default="config/default.yaml")
     args = parser.parse_args()
 
@@ -101,7 +104,7 @@ def main():
     units = "m" if in_metres else "ref units"
     args.out.mkdir(parents=True, exist_ok=True)
 
-    f_est, R_est, t_est = load_trajectory(args.est)
+    f_est, R_est, t_est = load_trajectory(args.est, args.final)
     f_ref, R_ref, t_ref = load_trajectory(args.ref)
     ie, ir = match_frames(f_est, f_ref)
     if len(ie) < 3:

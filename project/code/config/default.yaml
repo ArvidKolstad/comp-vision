@@ -36,6 +36,15 @@ mapping:                      # keyframes and new map points (src/slam/mapping.p
   thr_px: 2.0                 # Sampson (epipolar) and reprojection threshold, pixels
   min_point_angle_deg: 1.0    # minimum triangulation angle for a new point (init keeps 0.5)
 
+ba:                           # bundle adjustment (src/slam/bundle_adjustment.py, local_ba)
+  mode: local                 # off / local / local+global (E3); global = all keyframes once at the end
+  n_window: 10                # keyframes refined after each new keyframe (others seeing their points stay fixed)
+  huber_px: 2.0               # Huber threshold, pixels
+  outlier_px: 2.0             # observations above this after the first stage are removed
+  gross_factor: 10.0          # observations above gross_factor * outlier_px are dropped before BA
+  iters: [5, 10]              # LM iterations before and after the outlier removal
+  global_iters: [10, 20]      # the same for the global BA at the end
+
 run:                          # main loop (scripts/run_slam.py)
   max_lost: 10                # stop after this many failed frames in a row (re-initialisation = step 8)
 
