@@ -13,6 +13,7 @@ data/**/cache/
 
 # Public datasets (TUM RGB-D): images, depth and ground truth, re-downloadable
 data/tum_*/
+data/*.tgz
 
 # Generated results (regenerate with scripts/run_experiment.py)
 results/*
