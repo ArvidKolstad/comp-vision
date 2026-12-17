@@ -28,3 +28,10 @@ tracking:                     # per-frame pose (src/slam/tracking.py, bundle_adj
   max_rounds: 3               # LM refine -> re-classify rounds, stops earlier when the inliers are stable
   huber_px: 2.0               # Huber threshold of the robust pose refinement, pixels
   lm_max_iter: 20             # Levenberg-Marquardt iterations for one pose
+
+mapping:                      # keyframes and new map points (src/slam/mapping.py)
+  tau: 0.9                    # new keyframe when inliers < tau * inliers of the first frame after the last keyframe
+  min_frames_between: 5       # at most one keyframe per this many frames
+  n_keyframes: 5              # earlier keyframes to triangulate the new one against (oldest first)
+  thr_px: 2.0                 # Sampson (epipolar) and reprojection threshold, pixels
+  min_point_angle_deg: 1.0    # minimum triangulation angle for a new point (init keeps 0.5)

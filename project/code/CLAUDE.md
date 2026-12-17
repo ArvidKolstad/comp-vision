@@ -287,6 +287,7 @@ code/
 │   ├── lm.py               # generic Levenberg–Marquardt solver
 │   ├── map.py              # keyframes, map points, observations
 │   ├── tracking.py         # per-frame tracking loop
+│   ├── mapping.py          # keyframe decision, linking tracked points, triangulating new points
 │   ├── bundle_adjustment.py  # residuals, Jacobians, sparsity for pose refinement + local BA
 │   ├── evaluation.py       # Umeyama, ATE/RPE, point-cloud accuracy, heatmaps, plots
 │   ├── planes.py           # (optional) plane RANSAC, clustering, ray–plane intersection
