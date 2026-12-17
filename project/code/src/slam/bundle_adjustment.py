@@ -1,10 +1,12 @@
-"""Reprojection residuals, Jacobians and robust weights: pose refinement now, local BA in M3.
+"""Reprojection residuals, Jacobians, robust weights and the Schur complement solver for pose
+refinement and bundle adjustment.
 
 Residuals of N observations are stacked per point, r = (e_1x, e_1y, e_2x, e_2y, ...), in
 normalised coordinates (multiply by f for pixels).
 """
 
 import numpy as np
+import scipy.sparse
 
 from slam.geometry import skew, so3_exp
 from slam.lm import levenberg_marquardt
@@ -87,3 +89,39 @@ def refine_pose(R, t, X, x, f, huber_px=2.0, max_iter=20):
         max_iter=max_iter,
     )
     return R, t, log
+
+
+def schur_solve(M, b, n_cam):
+    """Solve M d = b for a bundle-adjustment system by first eliminating the points (Schur complement).
+
+    The unknowns are ordered cameras first (n_cam numbers, 6 per free keyframe), then points
+    (3 each). M (sparse) then has the arrow structure
+        M = [[U,   W],      U : cameras x cameras, small
+             [W^T, V]]      V : block-diagonal, one 3x3 block per point (no residual has two points)
+    The second block row gives  d_p = V^-1 (b_p - W^T d_c).  Putting that into the first leaves the
+    small reduced camera system
+        (U - W V^-1 W^T) d_c = b_c - W V^-1 b_p
+    V^-1 is cheap because each 3x3 block is inverted on its own. The result equals a direct solve
+    of M d = b; only the work is smaller (n_cam x n_cam instead of the full size).
+    """
+    M = M.tocsr()
+    n_pts = (M.shape[0] - n_cam) // 3
+    U = M[:n_cam, :n_cam].toarray()
+    W = M[:n_cam, n_cam:]
+
+    # Diagonal 3x3 blocks of V: entry (a, c) of point j sits at row/column n_cam + 3 j + a / + c.
+    j = np.arange(n_pts)
+    rows = n_cam + 3 * j[:, None, None] + np.arange(3)[None, :, None]   # (n_pts, 3, 1)
+    cols = n_cam + 3 * j[:, None, None] + np.arange(3)[None, None, :]   # (n_pts, 1, 3)
+    rows, cols = np.broadcast_arrays(rows, cols)
+    V = np.asarray(M[rows.ravel(), cols.ravel()]).reshape(n_pts, 3, 3)
+    # V^-1 as a sparse block-diagonal matrix: block j in block-row j, block-column j.
+    V_inv = scipy.sparse.bsr_matrix((np.linalg.inv(V), j, np.arange(n_pts + 1)),
+                                    shape=(3 * n_pts, 3 * n_pts))
+
+    b_c, b_p = b[:n_cam], b[n_cam:]
+    WV_inv = W @ V_inv
+    S = U - (WV_inv @ W.T).toarray()          # reduced camera system, n_cam x n_cam
+    d_c = np.linalg.solve(S, b_c - WV_inv @ b_p)
+    d_p = V_inv @ (b_p - W.T @ d_c)
+    return np.concatenate([d_c, d_p])

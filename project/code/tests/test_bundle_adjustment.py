@@ -1,8 +1,10 @@
 import numpy as np
+import scipy.sparse
+import scipy.sparse.linalg
 from scipy.optimize import least_squares
 
 from slam.bundle_adjustment import (huber_cost, huber_weights, pose_jacobian, pose_residual,
-                                    pose_update, refine_pose)
+                                    pose_update, refine_pose, schur_solve)
 from slam.evaluation import rotation_error_deg
 from slam.geometry import so3_exp
 from synthetic import make_scene
@@ -61,3 +63,37 @@ def test_matches_scipy_least_squares():
                        np.zeros(6), xtol=1e-15, ftol=1e-15, gtol=1e-15)
     assert rotation_error_deg(R, so3_exp(ls.x[:3]) @ R0) < 1e-6
     assert np.allclose(t, t0 + ls.x[3:], atol=1e-8)
+
+
+def random_ba_system(n_cams=4, n_pts=50, n_obs=(2, 4), lam=1e-3, seed=0):
+    """A damped normal-equation matrix M = J^T J + lam diag(J^T J) with BA's sparsity: every
+    observation (2 rows of J) has a random 2x6 block for one camera and a 2x3 block for one point.
+    Each point is seen by n_obs[0]..n_obs[1] random cameras. Returns M (sparse), a random b and
+    n_cam = 6 n_cams."""
+    rng = np.random.default_rng(seed)
+    rows, cols, vals, r = [], [], [], 0
+    for j in range(n_pts):
+        for k in rng.choice(n_cams, size=rng.integers(n_obs[0], n_obs[1] + 1), replace=False):
+            for row in (r, r + 1):
+                rows += [row] * 9
+                cols += list(range(6 * k, 6 * k + 6)) + list(range(6 * n_cams + 3 * j, 6 * n_cams + 3 * j + 3))
+                vals += list(rng.normal(size=9))
+            r += 2
+    J = scipy.sparse.csr_matrix((vals, (rows, cols)), shape=(r, 6 * n_cams + 3 * n_pts))
+    A = (J.T @ J).tocsr()
+    M = A + lam * scipy.sparse.diags(A.diagonal())
+    return M, rng.normal(size=M.shape[0]), 6 * n_cams
+
+
+def test_schur_solve_matches_direct_sparse_solve():
+    M, b, n_cam = random_ba_system()
+    d_schur = schur_solve(M, b, n_cam)
+    d_direct = scipy.sparse.linalg.spsolve(M.tocsc(), b)
+    assert np.allclose(d_schur, d_direct, rtol=1e-8, atol=1e-10)
+
+
+def test_schur_solve_point_seen_by_one_camera():
+    # A point seen once has a singular undamped 3x3 block (2 rows, 3 unknowns); LM's damping
+    # lam * diag makes it invertible, so the elimination still works.
+    M, b, n_cam = random_ba_system(n_obs=(1, 1), seed=1)
+    assert np.allclose(schur_solve(M, b, n_cam), scipy.sparse.linalg.spsolve(M.tocsc(), b))

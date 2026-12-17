@@ -16,3 +16,20 @@ def test_generic_curve_fit():
     )
     assert np.allclose(p, [2.0, -0.7], atol=1e-6)
     assert np.all(np.diff(log["cost"]) < 0)       # every accepted step lowers the cost
+
+
+def test_uses_the_given_linear_solver():
+    # Bundle adjustment plugs in its own solver (Schur complement); LM must call it and reach
+    # the same answer as with the default direct solve.
+    A_true = np.random.default_rng(0).normal(size=(20, 3))
+    y = A_true @ np.array([1.0, -2.0, 0.5])
+    calls = []
+
+    def counting_solve(M, b):
+        calls.append(1)
+        return np.linalg.solve(M, b)
+
+    p, _ = levenberg_marquardt(np.zeros(3), residual_fn=lambda p: A_true @ p - y,
+                               jacobian_fn=lambda p: A_true, update_fn=lambda p, d: p + d,
+                               solve_fn=counting_solve)
+    assert len(calls) > 0 and np.allclose(p, [1.0, -2.0, 0.5])

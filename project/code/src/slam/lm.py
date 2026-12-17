@@ -5,8 +5,15 @@ import scipy.sparse
 import scipy.sparse.linalg
 
 
+def direct_solve(M, b):
+    """Solve M d = b with a direct dense or sparse (SuperLU) solver; the default for LM."""
+    if scipy.sparse.issparse(M):
+        return scipy.sparse.linalg.spsolve(M.tocsc(), b)
+    return np.linalg.solve(M, b)
+
+
 def levenberg_marquardt(params, residual_fn, jacobian_fn, update_fn, weight_fn=None, cost_fn=None,
-                        max_iter=20, lambda0=1e-3, rel_tol=1e-8, step_tol=1e-12):
+                        solve_fn=direct_solve, max_iter=20, lambda0=1e-3, rel_tol=1e-8, step_tol=1e-12):
     """Minimise a (robust) sum of squared residuals with Levenberg-Marquardt.
 
     Each iteration linearises r(p + d) ~ r + J d and solves the damped, weighted normal equations
@@ -21,6 +28,8 @@ def levenberg_marquardt(params, residual_fn, jacobian_fn, update_fn, weight_fn=N
         update_fn(params, d)  -> new params, e.g. R <- exp([dw]_x) R for a rotation
         weight_fn(r)          -> w (m,), IRLS weights of a robust loss (default: all 1)
         cost_fn(r)            -> the cost steps are compared with (default: r^T r)
+        solve_fn(M, b)        -> d with M d = b, M = J^T W J + lambda D (default: direct_solve;
+                                 bundle adjustment passes its Schur complement solver)
     With a robust loss, cost_fn must be the robust cost, since the weights change between steps.
 
     Returns
@@ -45,10 +54,8 @@ def levenberg_marquardt(params, residual_fn, jacobian_fn, update_fn, weight_fn=N
 
         accepted = False
         while not accepted and lam < 1e10:
-            if sparse:
-                d = scipy.sparse.linalg.spsolve((A + lam * scipy.sparse.diags(D)).tocsc(), -g)
-            else:
-                d = np.linalg.solve(A + lam * np.diag(D), -g)
+            M = A + lam * (scipy.sparse.diags(D) if sparse else np.diag(D))
+            d = solve_fn(M, -g)
             new_params = update_fn(params, d)
             r_new = residual_fn(new_params)
             cost_new = cost_fn(r_new)
