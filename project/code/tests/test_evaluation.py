@@ -1,4 +1,5 @@
 import numpy as np
+import pycolmap
 import pytest
 from scipy.spatial.transform import Rotation
 
@@ -16,7 +17,7 @@ from slam.evaluation import (
     rpe,
     umeyama,
 )
-from slam.io import associate, load_tum_groundtruth
+from slam.io import associate, load_colmap_trajectory, load_tum_groundtruth, load_tum_trajectory
 from synthetic import make_scene
 
 
@@ -208,3 +209,32 @@ def test_anchored_drift_zero_before_and_growing_after_an_error():
 def test_loop_gap():
     C = np.array([[0.0, 1.0, 1.0, 0.1], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0]])
     assert np.isclose(loop_gap(C), 0.1)
+
+
+def test_load_tum_trajectory(tmp_path):
+    (tmp_path / "rgb.txt").write_text(
+        "# timestamp filename\n1.00 rgb/1.00.png\n1.50 rgb/1.50.png\n2.01 rgb/2.01.png\n")
+    (tmp_path / "groundtruth.txt").write_text(
+        "# timestamp tx ty tz qx qy qz qw\n"
+        "1.0 1 2 3 0 0 0 1\n"
+        "2.0 4 5 6 0 0 0.7071068 0.7071068\n")
+    frames, R, t = load_tum_trajectory(tmp_path)
+    assert list(frames) == [0, 2]                       # frame 1 (t = 1.5 s) has no ground truth
+    assert np.allclose(camera_centres(R, t).T, [[1, 2, 3], [4, 5, 6]])
+    R_wc = Rotation.from_euler("z", 90, degrees=True).as_matrix()
+    assert np.allclose(R[1], R_wc.T, atol=1e-6)
+
+
+def test_load_colmap_trajectory(tmp_path):
+    names = ["rgb/0.png", "rgb/1.png", "rgb/2.png", "rgb/3.png"]
+    _, R, t = make_trajectory(n=4)
+    rec = pycolmap.Reconstruction()
+    rec.add_camera_with_trivial_rig(
+        pycolmap.Camera(model="PINHOLE", width=640, height=480, params=[500, 500, 320, 240], camera_id=1))
+    for k in (3, 0, 2):                                 # frame 1 not placed; any order
+        rec.add_image_with_trivial_frame(pycolmap.Image(name=names[k], camera_id=1, image_id=k + 1),
+                                         pycolmap.Rigid3d(np.hstack([R[k], t[k][:, None]])))
+    rec.write(tmp_path)
+    frames, R_c, t_c = load_colmap_trajectory(tmp_path, names)
+    assert list(frames) == [0, 2, 3]
+    assert np.allclose(R_c, R[[0, 2, 3]]) and np.allclose(t_c, t[[0, 2, 3]])

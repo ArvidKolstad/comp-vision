@@ -1,9 +1,10 @@
-"""Loading frames and camera calibrations."""
+"""Loading frames, camera calibrations and reference trajectories."""
 
 from pathlib import Path
 
 import cv2
 import numpy as np
+import pycolmap
 import yaml
 from scipy.spatial.transform import Rotation
 
@@ -66,3 +67,41 @@ def associate(stamps, ref_stamps, max_dt=0.02):
         np.abs(ref_stamps[j - 1] - stamps) < np.abs(ref_stamps[j] - stamps), j - 1, j
     )
     return np.where(np.abs(ref_stamps[j] - stamps) <= max_dt, j, -1)
+
+
+# Common trajectory format, for our SLAM output and for every reference: frame ids (n,) sorted,
+# world-to-camera poses R (n, 3, 3) and t (n, 3), x_cam = R X + t. Frame id = position in the
+# frame list (rgb.txt for TUM), as in run_slam.py.
+
+
+def load_tum_trajectory(seq_dir, max_dt=0.02):
+    """Ground-truth poses of the frames of a TUM sequence, in the common trajectory format.
+
+    Frames with no ground truth within max_dt seconds are left out. TUM poses are camera-to-world
+    (R_wc, p), so world-to-camera is
+        R = R_wc^T,   t = -R_wc^T p      (and then C = -R^T t = p, the position)
+    """
+    frames = load_tum_sequence(seq_dir)
+    stamps, R_wc, p_wc = load_tum_groundtruth(seq_dir)
+    idx = associate([stamp for stamp, _ in frames], stamps, max_dt)
+    ids = np.flatnonzero(idx >= 0)
+    R = np.swapaxes(R_wc[idx[ids]], 1, 2)
+    t = -np.einsum("nab,nb->na", R, p_wc[idx[ids]])
+    return ids, R, t
+
+
+def load_colmap_trajectory(model_dir, names):
+    """Poses of the images in a COLMAP model, in the common trajectory format.
+
+    names: the image name of every frame id, as given to COLMAP (frame id = position in the list).
+    COLMAP stores cam_from_world, x_cam = R X + t, the same world-to-camera convention as ours.
+    Images COLMAP could not place are not in the model, so they are simply absent.
+    """
+    frame_of = {name: k for k, name in enumerate(names)}
+    rec = pycolmap.Reconstruction(str(model_dir))
+    poses = sorted(((frame_of[im.name], im.cam_from_world()) for im in rec.images.values()
+                    if im.has_pose), key=lambda kp: kp[0])
+    frames = np.array([k for k, _ in poses])
+    R = np.array([pose.rotation.matrix() for _, pose in poses])
+    t = np.array([pose.translation for _, pose in poses])
+    return frames, R, t
