@@ -3,11 +3,17 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from slam.evaluation import (
+    anchored_drift,
     apply_sim3,
+    ate,
     camera_centres,
     direction_error_deg,
+    loop_gap,
+    match_frames,
+    relative_motion,
     relative_pose,
     rotation_error_deg,
+    rpe,
     umeyama,
 )
 from slam.io import associate, load_tum_groundtruth
@@ -106,3 +112,99 @@ def test_umeyama_warns_on_straight_line():
     X = np.outer([1.0, 2.0, 0.5], np.linspace(0, 1, 20))
     with pytest.warns(UserWarning, match="line"):
         umeyama(X, 2 * X)
+
+
+def make_trajectory(n=90, seed=0):
+    """Reference poses (frames, R (n, 3, 3), t (n, 3)), world-to-camera, along a random walk."""
+    R = Rotation.random(n, random_state=seed).as_matrix()
+    C = random_path(n, seed)
+    return np.arange(n), R, -np.einsum("nab,bn->na", R, C)
+
+
+def in_other_world(R, t, s, R_a, t_a):
+    """The same cameras described in another world frame, X_ref = s R_a X_other + t_a, like a
+    second SLAM system that picked its own origin, axes and unit:
+        R_other = R R_a,   C_other = R_a^T (C - t_a) / s
+    """
+    R_o = R @ R_a
+    C_o = R_a.T @ (camera_centres(R, t) - t_a[:, None]) / s
+    return R_o, -np.einsum("nab,bn->na", R_o, C_o)
+
+
+def test_match_frames():
+    ia, ib = match_frames(np.array([0, 1, 2, 5, 6]), np.array([0, 3, 6, 9]))
+    assert list(ia) == [0, 4] and list(ib) == [0, 2]
+
+
+def test_ate_zero_for_same_path_in_other_world():
+    frames, R, t = make_trajectory()
+    s, R_a, t_a = known_sim3(seed=3)
+    R_o, t_o = in_other_world(R, t, s, R_a, t_a)
+    res = ate(camera_centres(R_o, t_o), camera_centres(R, t))
+    assert np.isclose(res["s"], s) and res["rmse"] < 1e-9
+
+
+def test_ate_error_where_the_path_is_wrong():
+    frames, R, t = make_trajectory()
+    C_ref = camera_centres(R, t)
+    C_est = C_ref.copy()
+    C_est[:, 40] += [0.5, 0, 0]       # one bad frame
+    e = ate(C_est, C_ref)["errors"]
+    assert np.argmax(e) == 40 and e[40] > 0.4
+
+
+def test_relative_motion_maps_camera_i_to_camera_j():
+    frames, R, t = make_trajectory(n=2)
+    R_rel, t_rel = relative_motion(R[:1], t[:1], R[1:], t[1:])
+    X = np.array([0.3, -1.0, 2.0])
+    assert np.allclose(R_rel[0] @ (R[0] @ X + t[0]) + t_rel[0], R[1] @ X + t[1])
+
+
+def test_rpe_zero_for_same_path_in_other_world():
+    # Relative motions do not depend on the world frame: only the scale s is needed.
+    frames, R, t = make_trajectory()
+    s, R_a, t_a = known_sim3(seed=4)
+    R_o, t_o = in_other_world(R, t, s, R_a, t_a)
+    res = rpe(frames, R_o, t_o, R, t, delta=10, s=s)
+    assert len(res["frame"]) == 80
+    assert res["rot_rmse"] < 1e-6 and res["trans_rmse"] < 1e-9
+    assert np.allclose(res["scale_ratio"], 1.0)
+
+
+def test_rpe_skips_missing_frames():
+    frames, R, t = make_trajectory(n=30)
+    keep = np.r_[0:12, 15:30:3]        # a tracking gap, then every 3rd frame (like COLMAP)
+    res = rpe(frames[keep], R[keep], t[keep], R[keep], t[keep], delta=6, s=1.0)
+    # A window needs frame id + 6 to be kept: 6-8, 10, 11 fall in the gap, 24 and 27 run past the end.
+    assert set(res["frame"]) == {0, 1, 2, 3, 4, 5, 9, 15, 18, 21}
+
+
+def test_rpe_scale_ratio_shows_shrinking_scale():
+    # Our map shrinks steadily: step k of our path is (1 - 0.005 k) times the true step.
+    frames, R, t = make_trajectory()
+    C = camera_centres(R, t)
+    steps = np.diff(C, axis=1) * (1 - 0.005 * np.arange(1, len(frames)))
+    C_est = np.hstack([C[:, :1], C[:, :1] + np.cumsum(steps, axis=1)])
+    t_est = -np.einsum("nab,bn->na", R, C_est)
+    ratio = rpe(frames, R, t_est, R, t, delta=10, s=1.0)["scale_ratio"]
+    assert ratio[0] > 0.95 and ratio[-1] < 0.65
+    assert np.all(np.diff(ratio) < 0.05)    # going down (random-walk steps make it a bit bumpy)
+
+
+def test_anchored_drift_zero_before_and_growing_after_an_error():
+    frames, R, t = make_trajectory()
+    s, R_a, t_a = known_sim3(seed=5)
+    R_o, t_o = in_other_world(R, t, s, R_a, t_a)
+    drift, s0 = anchored_drift(frames, R_o, t_o, R, t, scale_frames=10)
+    assert np.isclose(s0, s) and np.all(drift < 1e-9)
+    # A sudden 0.3 jump in our path at frame 50 (e.g. a bad pose at a doorway) stays in the curve.
+    C_o = camera_centres(R_o, t_o)
+    C_o[:, 50:] += R_a.T @ np.array([0.3, 0, 0])[:, None] / s
+    t_o = -np.einsum("nab,bn->na", R_o, C_o)
+    drift, _ = anchored_drift(frames, R_o, t_o, R, t, scale_frames=10)
+    assert np.all(drift[:50] < 1e-9) and np.allclose(drift[50:], 0.3)
+
+
+def test_loop_gap():
+    C = np.array([[0.0, 1.0, 1.0, 0.1], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0]])
+    assert np.isclose(loop_gap(C), 0.1)
