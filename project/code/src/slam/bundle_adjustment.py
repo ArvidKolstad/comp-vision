@@ -223,3 +223,99 @@ def bundle_adjust(R_free, t_free, X, R_fixed, t_fixed, cam, pt, x, f, huber_px=2
         max_iter=max_iter,
     )
     return R_free, t_free, X, log
+
+
+# Local bundle adjustment on the map (ORB-SLAM style window, Mur-Artal et al. 2015, Sec. VI-D).
+
+
+def local_window(m, n_window):
+    """Keyframes and points for local BA after a new keyframe.
+
+    free   : the last n_window keyframes, refined
+    points : every map point they see
+    fixed  : the other keyframes that see those points; they anchor the window to the older map
+             and fix the gauge. Two are needed (one pins rotation + translation, the second the
+             scale), so early on the oldest window keyframes are fixed instead (the init pair).
+    Returns lists of keyframe ids (free, fixed) and point ids.
+    """
+    free = [kf.id for kf in m.keyframes[-n_window:]]
+    pids = sorted({p for kf_id in free for p in m.keyframes[kf_id].point_ids if p >= 0})
+    fixed = sorted({k for p in pids for k in m.points[p].observations} - set(free))
+    while len(fixed) < 2 and len(free) > 0:
+        fixed.append(free.pop(0))
+    return free, sorted(fixed), pids
+
+
+def observation_errors_px(R, t, X, cam, pt, x, f):
+    """Reprojection error in pixels of each observation, inf if the point is behind the camera."""
+    Xc = np.einsum("nab,bn->na", R[cam], X[:, pt]) + t[cam]
+    e = f * np.linalg.norm(Xc[:, :2] / Xc[:, 2:] - x[:2].T, axis=1)
+    return np.where(Xc[:, 2] > 0, e, np.inf)
+
+
+def local_ba(m, K, n_window=10, huber_px=2.0, outlier_px=2.0, gross_factor=10.0, iters=(5, 10)):
+    """Local bundle adjustment of the newest keyframes, with outlier removal (ORB-SLAM's two stages):
+
+    0. drop observations that are already grossly wrong (> gross_factor * outlier_px), so they
+       cannot pull a point to infinity (see bundle_adjust);
+    1. bundle_adjust for iters[0] iterations (Huber);
+    2. mark observations with error > outlier_px (or behind the camera) as outliers and run
+       iters[1] more iterations without them, on the points still seen at least twice;
+    3. write the poses and points back, unlink the outlier observations and remove points left
+       with fewer than 2 observations.
+    Step 0 assumes BA starts near the solution (errors of a few px), which holds in SLAM because
+    BA runs after every new keyframe; a badly disturbed map would lose good observations here.
+    Returns a dict of statistics for the log.
+    """
+    free, fixed, pids = local_window(m, n_window)
+    stats = {"n_free": len(free), "n_fixed": len(fixed), "n_points": len(pids)}
+    if not free or not pids:
+        return stats
+    kfs = free + fixed
+    cam_of = {kf_id: i for i, kf_id in enumerate(kfs)}
+    R = np.array([m.keyframes[k].R for k in kfs])
+    t = np.array([m.keyframes[k].t for k in kfs])
+    X = np.array([m.points[p].X for p in pids]).T
+    obs = [(cam_of[k], j, p, k, i) for j, p in enumerate(pids) for k, i in m.points[p].observations.items()]
+    cam = np.array([o[0] for o in obs])
+    pt = np.array([o[1] for o in obs])
+    kp = np.array([m.keyframes[o[3]].kp_px[:, o[4]] for o in obs]).T
+    x = np.linalg.inv(K) @ np.vstack([kp, np.ones(len(obs))])
+    f, n_free = K[0, 0], len(free)
+
+    def run(keep, max_iter, R, t, X):
+        """bundle_adjust on the kept observations and the points they see at least twice."""
+        n_seen = np.bincount(pt[keep], minlength=len(pids))
+        keep = keep & (n_seen[pt] >= 2)
+        used = np.flatnonzero(n_seen >= 2)
+        new_index = np.full(len(pids), -1)
+        new_index[used] = np.arange(len(used))
+        R_f, t_f, X_u, log = bundle_adjust(R[:n_free], t[:n_free], X[:, used], R[n_free:], t[n_free:],
+                                           cam[keep], new_index[pt[keep]], x[:, keep], f, huber_px, max_iter)
+        X = X.copy()
+        X[:, used] = X_u
+        return np.concatenate([R_f, R[n_free:]]), np.concatenate([t_f, t[n_free:]]), X, log
+
+    err = observation_errors_px(R, t, X, cam, pt, x, f)
+    stats["err_px_before"] = float(np.median(err[np.isfinite(err)]))
+    keep = err <= gross_factor * outlier_px
+    stats["n_gross"] = int(np.sum(~keep))
+    R, t, X, log1 = run(keep, iters[0], R, t, X)
+    keep &= observation_errors_px(R, t, X, cam, pt, x, f) <= outlier_px
+    R, t, X, log2 = run(keep, iters[1], R, t, X)
+
+    for k in free:
+        m.keyframes[k].R, m.keyframes[k].t = R[cam_of[k]], t[cam_of[k]]
+    for j, p in enumerate(pids):
+        m.points[p].X = X[:, j]
+    for (_, _, p, k, _), ok in zip(obs, keep):
+        if not ok:
+            m.remove_observation(p, k)
+    removed = [p for p in pids if len(m.points[p].observations) < 2]
+    for p in removed:
+        m.remove_point(p)
+
+    err = observation_errors_px(R, t, X, cam[keep], pt[keep], x[:, keep], f)
+    stats.update(n_obs=len(obs), n_outliers=int(np.sum(~keep)), n_points_removed=len(removed),
+                 err_px_after=float(np.median(err)), lm_iter=log1["n_iter"] + log2["n_iter"])
+    return stats

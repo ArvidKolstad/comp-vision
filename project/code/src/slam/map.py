@@ -71,6 +71,18 @@ class Map:
         if kf_id == max(point.observations):
             point.desc = kf.desc[kp_idx]
 
+    def remove_observation(self, pid, kf_id):
+        """Unlink map point pid from keyframe kf_id (e.g. a wrong match found by bundle adjustment).
+
+        The point keeps its other observations; its descriptor becomes that of its newest
+        remaining keyframe. A point left with too few observations is removed by the caller.
+        """
+        point = self.points[pid]
+        self.keyframes[kf_id].point_ids[point.observations.pop(kf_id)] = -1
+        if point.observations:
+            newest = max(point.observations)
+            point.desc = self.keyframes[newest].desc[point.observations[newest]]
+
     def remove_point(self, pid):
         """Delete a map point (e.g. an outlier) and unlink it from every keyframe that saw it."""
         for kf_id, kp_idx in self.points.pop(pid).observations.items():

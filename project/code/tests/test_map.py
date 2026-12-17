@@ -92,3 +92,15 @@ def test_local_points_only_from_recent_keyframes():
     assert sorted(ids) == sorted([shared, new])                     # each once, old one excluded
     assert X.shape == (4, 2) and np.allclose(X[3], 1.0) and d.shape == (2, 128)
     assert np.allclose(X[:3, list(ids).index(new)], [2.0, 0.0, 1.0])
+
+
+def test_remove_observation_unlinks_both_sides_and_updates_descriptor():
+    m = Map()
+    rng = np.random.default_rng(0)
+    for k in range(3):
+        m.add_keyframe(k, np.eye(3), np.zeros(3), np.zeros((2, 5)), rng.random((5, 128)))
+    pid = m.add_point([0.0, 0.0, 5.0], [(0, 1), (1, 2), (2, 3)])
+    m.remove_observation(pid, 2)                        # the newest keyframe
+    assert m.keyframes[2].point_ids[3] == -1 and 2 not in m.points[pid].observations
+    assert np.array_equal(m.points[pid].desc, m.keyframes[1].desc[2])   # now keyframe 1's
+    assert links_consistent(m)
