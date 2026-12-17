@@ -25,6 +25,20 @@ def huber_cost(r, k):
     return float(np.sum(np.where(s <= k, s**2, 2 * k * s - k**2)))
 
 
+def projection_derivative(Xc):
+    """d pi / d x_c for points in camera coordinates Xc (N, 3), shape (N, 2, 3):
+
+        pi(a, b, c) = (a / c, b / c)   ->   [[1/c, 0, -a/c^2], [0, 1/c, -b/c^2]]
+    """
+    a, b, c = Xc.T
+    D = np.zeros((len(Xc), 2, 3))
+    D[:, 0, 0] = 1 / c
+    D[:, 0, 2] = -a / c**2
+    D[:, 1, 1] = 1 / c
+    D[:, 1, 2] = -b / c**2
+    return D
+
+
 def pose_residual(pose, X, x):
     """Reprojection errors of N points for a camera pose (R, t):
 
@@ -48,16 +62,10 @@ def pose_jacobian(pose, X, x):
     """
     R, t = pose
     RX = R @ X[:3]  # (3, N)
-    a, b, c = RX + t[:, None]  # camera coordinates
-    N = X.shape[1]
-    D = np.zeros((N, 2, 3))  # d pi / d x_c for each point
-    D[:, 0, 0] = 1 / c
-    D[:, 0, 2] = -a / c**2
-    D[:, 1, 1] = 1 / c
-    D[:, 1, 2] = -b / c**2
+    D = projection_derivative((RX + t[:, None]).T)  # (N, 2, 3), d pi / d x_c for each point
     S = np.stack([-skew(p) for p in RX.T])  # (N, 3, 3), d x_c / d dw = -[R X_i]_x
     J = np.concatenate([D @ S, D], axis=2)  # (N, 2, 6)
-    return J.reshape(2 * N, 6)
+    return J.reshape(2 * X.shape[1], 6)
 
 
 def pose_update(pose, d):
@@ -125,3 +133,93 @@ def schur_solve(M, b, n_cam):
     d_c = np.linalg.solve(S, b_c - WV_inv @ b_p)
     d_p = V_inv @ (b_p - W.T @ d_c)
     return np.concatenate([d_c, d_p])
+
+
+# Bundle adjustment. Cameras are numbered free ones first (0 .. n_free-1, refined) and then the
+# fixed ones (only their observations count; holding them still removes the gauge freedom).
+# params = (R_free (n_free, 3, 3), t_free (n_free, 3), X (3, n_pts)); the step d is ordered
+# cameras first (6 each: dw, dt), then points (3 each), as schur_solve expects.
+
+
+def ba_residual(params, R_fixed, t_fixed, cam, pt, x):
+    """Reprojection errors of all observations, r = (e_1x, e_1y, e_2x, e_2y, ...):
+
+        e_i = pi(R_k X_j + t_k) - x_i,   camera k = cam[i], point j = pt[i]
+
+    cam, pt : (n_obs,) indices, x : (2 or 3, n_obs) observed normalised points.
+    """
+    R_free, t_free, X = params
+    R, t = np.concatenate([R_free, R_fixed]), np.concatenate([t_free, t_fixed])
+    Xc = np.einsum("nab,bn->na", R[cam], X[:, pt]) + t[cam]  # (n_obs, 3) camera coordinates
+    return (Xc[:, :2] / Xc[:, 2:] - x[:2].T).ravel()
+
+
+def ba_jacobian(params, R_fixed, t_fixed, cam, pt, x):
+    """Sparse Jacobian of ba_residual, shape (2 n_obs, 6 n_free + 3 n_pts).
+
+    Each observation (2 rows) depends on one camera and one point only, so it has 9 non-zeros:
+        camera k (if free):  D [-[R_k X_j]_x | I]       (as in pose_jacobian)
+        point j:             D R_k                      (x_c = R_k X_j + t_k moves by R_k dX)
+    with D = d pi / d x_c. A fixed camera gets no columns: it cannot move.
+    """
+    R_free, t_free, X = params
+    n_free, n_pts, n_obs = len(R_free), X.shape[1], len(cam)
+    R, t = np.concatenate([R_free, R_fixed]), np.concatenate([t_free, t_fixed])
+    RX = np.einsum("nab,bn->na", R[cam], X[:, pt])  # (n_obs, 3)
+    D = projection_derivative(RX + t[cam])  # (n_obs, 2, 3)
+    J_cam = np.concatenate([D @ -np.stack([skew(p) for p in RX]), D], axis=2)  # (n_obs, 2, 6)
+    J_pt = D @ R[cam]  # (n_obs, 2, 3)
+
+    rows = 2 * np.arange(n_obs)[:, None, None] + np.arange(2)[None, :, None]  # (n_obs, 2, 1)
+    free = cam < n_free
+    cam_cols = 6 * cam[free][:, None, None] + np.arange(6)  # (n_obs_free, 1, 6)
+    pt_cols = 6 * n_free + 3 * pt[:, None, None] + np.arange(3)  # (n_obs, 1, 3)
+    r_cam, c_cam = np.broadcast_arrays(rows[free], cam_cols)
+    r_pt, c_pt = np.broadcast_arrays(rows, pt_cols)
+    data = np.concatenate([J_cam[free].ravel(), J_pt.ravel()])
+    row_idx = np.concatenate([r_cam.ravel(), r_pt.ravel()])
+    col_idx = np.concatenate([c_cam.ravel(), c_pt.ravel()])
+    return scipy.sparse.csr_matrix((data, (row_idx, col_idx)), shape=(2 * n_obs, 6 * n_free + 3 * n_pts))
+
+
+def ba_update(params, d):
+    """Apply a step d: R_k <- exp([dw_k]_x) R_k, t_k <- t_k + dt_k for each free camera, X_j <- X_j + dX_j."""
+    R_free, t_free, X = params
+    n_free = len(R_free)
+    dc = d[: 6 * n_free].reshape(n_free, 6)
+    R_new = np.array([so3_exp(dw) @ R for dw, R in zip(dc[:, :3], R_free)])
+    return R_new, t_free + dc[:, 3:], X + d[6 * n_free :].reshape(-1, 3).T
+
+
+def bundle_adjust(R_free, t_free, X, R_fixed, t_fixed, cam, pt, x, f, huber_px=2.0, max_iter=10):
+    """Refine the free cameras and all points together by minimising the (Huber-robust) reprojection
+    error of every observation with own LM, solving each step with the Schur complement:
+
+        minimise  sum_i rho(| pi(R_k X_j + t_k) - x_i |)   over free (R_k, t_k) and all X_j
+
+    Fixed cameras (R_fixed, t_fixed; may be empty, shape (0, 3, 3) / (0, 3)) keep the gauge: with
+    at least two of them, the window cannot be moved, rotated or scaled as a whole. Every point
+    must be seen at least once. f : focal length in pixels, so huber_px is in pixels.
+    Gross outliers must be removed first: Huber's cost still grows linearly with the error, so a
+    point with two observations hundreds of px off can have a lower cost at infinity than at its
+    true place; LM then sends it there and its 3x3 block in schur_solve becomes singular.
+    Returns R_free, t_free, X and the LM log.
+    """
+    n_cam = 6 * len(R_free)
+    if huber_px is None:
+        weight_fn = cost_fn = None
+    else:
+        k = huber_px / f
+        weight_fn = lambda r: huber_weights(r, k)
+        cost_fn = lambda r: huber_cost(r, k)
+    (R_free, t_free, X), log = levenberg_marquardt(
+        (R_free, t_free, X),
+        residual_fn=lambda p: ba_residual(p, R_fixed, t_fixed, cam, pt, x),
+        jacobian_fn=lambda p: ba_jacobian(p, R_fixed, t_fixed, cam, pt, x),
+        update_fn=ba_update,
+        weight_fn=weight_fn,
+        cost_fn=cost_fn,
+        solve_fn=lambda M, b: schur_solve(M, b, n_cam),
+        max_iter=max_iter,
+    )
+    return R_free, t_free, X, log
