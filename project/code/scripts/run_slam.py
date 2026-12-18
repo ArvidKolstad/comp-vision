@@ -22,6 +22,8 @@ map.npz holds two trajectories: frames/R/t as tracked (what a live system knew a
 and final_R/final_t, each frame re-attached to its reference keyframe's final, BA-refined pose
 (as ORB-SLAM saves its trajectory). Without BA the two are the same. segment says which map
 (world frame) each frame, keyframe and point belongs to.
+Per point also: point_first_frame (frame of the keyframe that created it), point_n_obs and
+point_angle_deg (largest triangulation angle), for the point-cloud analysis (scripts/analyse_run.py).
 Writes results/run_slam/<seq>/ (or --out): log.csv, diagnostics.png, map.npz, and per segment i
 trajectory.png / map_3d.png (suffix _seg<i> for i > 0).
 """
@@ -42,6 +44,7 @@ import yaml
 from slam.bundle_adjustment import local_ba
 from slam.evaluation import relative_motion, relative_pose, rotation_error_deg
 from slam.features import load_or_detect
+from slam.geometry import max_triangulation_angle
 from slam.initialisation import InitSearch
 from slam.io import find_calibration, load_calibration, load_gray, load_groundtruth_index, load_sequence
 from slam.map import Map, map_from_initialisation
@@ -319,8 +322,18 @@ def main():
         rows = [x for items in per_segment for x in items]
         return np.array(rows).reshape(-1, *shape)
 
+    def point_info(seg):
+        """Per map point (in seg.m.points order): video frame of the keyframe that created it
+        (its oldest observation; gives the point its area in segments.yaml), number of
+        observing keyframes, and the largest triangulation angle among them (theory link)."""
+        kfs = seg.m.keyframes
+        return [(kfs[min(p.observations)].frame, len(p.observations),
+                 max_triangulation_angle(p.X, np.array([kfs[k].centre for k in p.observations])))
+                for p in seg.m.points.values()]
+
     # Everything evaluation needs, so it does not have to re-run the pipeline.
     finals = [final_poses(seg) for seg in segments]
+    info = [row for seg in segments for row in point_info(seg)]
     np.savez(out / "map.npz",
              frames=np.array([k for seg in segments for k, _, _ in seg.traj], dtype=int),
              R=stack([[R for _, R, _ in seg.traj] for seg in segments], (3, 3)),
@@ -334,6 +347,9 @@ def main():
              point_ids=np.array([p for seg in segments for p in seg.m.points], dtype=int),
              X=stack([[p.X for p in seg.m.points.values()] for seg in segments], (3,)).T,
              point_segment=np.array([i for i, seg in enumerate(segments) for _ in seg.m.points]),
+             point_first_frame=np.array([r[0] for r in info], dtype=int),
+             point_n_obs=np.array([r[1] for r in info], dtype=int),
+             point_angle_deg=np.array([r[2] for r in info]),
              scale=np.array([seg.s for seg in segments]), seg_start=np.array([seg.start for seg in segments]),
              start=start)
 

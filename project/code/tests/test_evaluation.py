@@ -6,17 +6,26 @@ from scipy.spatial.transform import Rotation
 from slam.evaluation import (
     anchored_drift,
     apply_sim3,
+    area_labels,
+    binned_median,
+    by_area,
     ate,
     camera_centres,
+    cloud_accuracy,
     direction_error_deg,
     loop_gap,
+    loss_events,
     match_frames,
+    median_scene_depth,
+    nearest_distances,
+    predicted_depth_error,
     relative_motion,
     relative_pose,
     rotation_error_deg,
     rpe,
     umeyama,
 )
+from slam.geometry import pflat, triangulate_dlt
 from slam.io import associate, load_colmap_trajectory, load_tum_groundtruth, load_tum_trajectory
 from synthetic import make_scene
 
@@ -238,3 +247,87 @@ def test_load_colmap_trajectory(tmp_path):
     frames, R_c, t_c = load_colmap_trajectory(tmp_path, names)
     assert list(frames) == [0, 2, 3]
     assert np.allclose(R_c, R[[0, 2, 3]]) and np.allclose(t_c, t[[0, 2, 3]])
+
+
+def test_nearest_distances():
+    X_to = np.array([[0.0, 1.0, 5.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    X_from = np.array([[0.2, 4.0], [0.0, 0.0], [0.0, 0.0]])
+    assert np.allclose(nearest_distances(X_from, X_to), [0.2, 1.0])
+    assert np.all(np.isinf(nearest_distances(X_from, np.zeros((3, 0)))))
+
+
+def test_median_scene_depth():
+    X = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [2.0, 3.0, 4.0]])   # 2, 3, 4 from the camera
+    assert np.isclose(median_scene_depth(X, np.zeros((3, 1))), 3.0)
+
+
+def test_cloud_accuracy_after_trajectory_alignment():
+    """The reference: 2000 points in a room-sized box and a camera path through it. Our run: the
+    same path and the left half of the points (x < 0), both in another world frame and scale,
+    with noise; 10 % of our points are badly wrong (e.g. wrong matches). Aligning with the
+    trajectory's Sim(3), as analyse_run does, should give precision ~0.9 and recall ~0.45."""
+    rng = np.random.default_rng(0)
+    X_ref = rng.uniform([-3, -1, 2], [3, 1, 6], (2000, 3)).T
+    u = np.linspace(0, np.pi, 50)   # a curved walk: on a straight line the rotation about it is free
+    C_ref = np.vstack([2 * np.cos(u), 0.3 * np.sin(2 * u), 1.5 * np.sin(u)])
+    s, R, t = 0.3, Rotation.from_euler("xyz", [10, -40, 25], degrees=True).as_matrix(), np.array([1.0, 2.0, 3.0])
+    to_ours = lambda X: apply_sim3(s, R, t, X)                       # reference -> our frame
+
+    left = X_ref[:, X_ref[0] < 0]
+    X_est = to_ours(left + rng.normal(scale=0.005, size=left.shape))
+    wrong = rng.random(X_est.shape[1]) < 0.1
+    X_est[:, wrong] += s * rng.normal(scale=1.0, size=(3, wrong.sum()))   # ~1 m off
+    C_est = to_ours(C_ref + rng.normal(scale=0.005, size=C_ref.shape))
+
+    a = ate(C_est, C_ref)
+    X_aligned = apply_sim3(a["s"], a["R"], a["t"], X_est)
+    tau = 0.02 * median_scene_depth(X_ref, C_ref)
+    res = cloud_accuracy(X_aligned, X_ref, tau)
+    assert abs(res["precision"] - (1 - wrong.mean())) < 0.03
+    # Reference points lie ~0.3 apart, far more than tau, so a reference point is only covered
+    # by its own counterpart: the wrong 10 % leave theirs uncovered.
+    assert abs(res["recall"] - np.mean(X_ref[0] < 0) * (1 - wrong.mean())) < 0.02
+    assert res["d"].shape == (X_est.shape[1],) and res["e"].shape == (X_ref.shape[1],)
+    assert np.median(res["d"][wrong]) > 10 * np.median(res["d"][~wrong])   # the wrong points stand out
+    assert 0 < res["f_score"] < 1
+
+
+def test_area_labels_and_by_area():
+    ranges = [("plain_wall", 0, 99), ("doorway", 100, 349), ("repetitive", 1850, 2099)]
+    frames = np.array([0, 99, 100, 500, 1900])
+    labels = area_labels(frames, ranges)
+    assert list(labels) == ["plain_wall", "plain_wall", "doorway", "other", "repetitive"]
+    values = np.array([1.0, 3.0, 5.0, np.nan, 7.0])
+    med = by_area(labels, values)
+    assert list(med) == ["plain_wall", "doorway", "other", "repetitive"]   # order of appearance
+    assert med["plain_wall"] == 2.0 and med["doorway"] == 5.0 and np.isnan(med["other"])
+    assert by_area(labels, values, np.nansum)["plain_wall"] == 4.0
+
+
+def test_loss_events():
+    frames = np.arange(10, 20)
+    success = [1, 1, 0, 0, 0, 1, 0, 1, 1, 0]
+    assert list(loss_events(frames, success)) == [12, 16, 19]
+    assert list(loss_events([5, 6], [0, 1])) == [5]          # failing from the start counts too
+
+
+def test_predicted_depth_error_matches_monte_carlo():
+    """Two cameras 0.1 apart look at a point 3 away (angle ~1.9 deg), 0.5 px noise in both images,
+    f = 1435 px: the spread of the DLT depth should match sqrt(2) sigma / (f alpha) within 10 %."""
+    rng = np.random.default_rng(0)
+    f, sigma, b, Z, n = 1435.0, 0.5, 0.1, 3.0, 20000
+    P1 = np.hstack([np.eye(3), [[b / 2], [0], [0]]])        # centre (-b/2, 0, 0)
+    P2 = np.hstack([np.eye(3), [[-b / 2], [0], [0]]])       # centre (+b/2, 0, 0)
+    X = np.tile([[0.0], [0.0], [Z], [1.0]], n)
+    x1, x2 = pflat(P1 @ X), pflat(P2 @ X)
+    x1[:2] += rng.normal(scale=sigma / f, size=(2, n))
+    x2[:2] += rng.normal(scale=sigma / f, size=(2, n))
+    Z_est = pflat(triangulate_dlt([x1, x2], [P1, P2]))[2]
+    alpha = np.degrees(2 * np.arctan(b / 2 / Z))
+    assert abs(np.std(Z_est) / Z / predicted_depth_error(alpha, sigma, f) - 1) < 0.1
+
+
+def test_binned_median():
+    med, n = binned_median([0.5, 1.5, 1.6, 3.5], [1.0, 2.0, 4.0, 9.0], np.array([0, 1, 2, 3, 4]))
+    assert np.allclose(med[[0, 1, 3]], [1.0, 3.0, 9.0]) and np.isnan(med[2])
+    assert list(n) == [1, 2, 0, 1]

@@ -3,8 +3,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from slam.evaluation import direction_error_deg, rotation_error_deg
-from slam.geometry import (estimate_E, pflat, pose_from_E, reprojection_error, sampson_error,
-                           skew, so3_exp, triangulate_dlt, triangulation_angle)
+from slam.geometry import (estimate_E, max_triangulation_angle, pflat, pose_from_E,
+                           reprojection_error, sampson_error, skew, so3_exp, triangulate_dlt,
+                           triangulation_angle)
 from synthetic import make_scene
 
 
@@ -194,3 +195,12 @@ def test_so3_exp_90_degrees_about_z_and_tiny_angle():
     assert np.allclose(so3_exp(np.array([0.0, 0.0, np.pi / 2])), [[0, -1, 0], [1, 0, 0], [0, 0, 1]])
     w = np.array([1e-12, -2e-12, 3e-12])
     assert np.allclose(so3_exp(w), np.eye(3) + skew(w))
+
+
+def test_max_triangulation_angle():
+    """Point at (0, 0, 1); cameras at x = -1, 0, +1 on z = 0: the outer pair sees it at 90 deg."""
+    X = np.array([0.0, 0.0, 1.0])
+    C = np.array([[-1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    assert np.isclose(max_triangulation_angle(X, C), 90.0)
+    assert np.isclose(max_triangulation_angle(X, C[:2]), 45.0)
+    assert max_triangulation_angle(X, C[:1]) == 0.0   # one view: no triangulation

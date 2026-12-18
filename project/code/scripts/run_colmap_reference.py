@@ -7,7 +7,8 @@ verification -> incremental mapping (registration, triangulation, bundle adjustm
 fixed to our calibration K, so COLMAP and our SLAM differ only in the algorithm.
 If COLMAP cannot connect all images it makes several models, each with its own origin and scale;
 the largest one is the reference and the others are reported.
-Writes results/colmap/<seq>/: database.db, sparse/<i>/ (every model), trajectory.npz (largest
+Writes results/colmap/<seq>/: database.db, sparse/<i>/ (every model), points.npz (3D points of the
+reference model: X, track length, error), trajectory.npz (largest
 model, common format: frames, R, t world-to-camera) and summary.yaml.
 Paths come from the arguments and settings from the config, so the same script runs on Minerva.
 """
@@ -21,7 +22,8 @@ import numpy as np
 import pycolmap
 import yaml
 
-from slam.io import find_calibration, load_calibration, load_colmap_trajectory, load_sequence
+from slam.io import (find_calibration, load_calibration, load_colmap_points, load_colmap_trajectory,
+                     load_sequence)
 
 ROOT = Path(__file__).resolve().parents[1]  # the code/ folder, wherever the script is run from
 
@@ -93,6 +95,8 @@ def main():
     best = max(models, key=lambda i: models[i].num_reg_images())
     frames, R, t = load_colmap_trajectory(out / "sparse" / str(best), names)
     np.savez(out / "trajectory.npz", frames=frames, R=R, t=t)
+    X, track, error = load_colmap_points(out / "sparse" / str(best))   # for point-cloud accuracy (M4)
+    np.savez(out / "points.npz", X=X, track=track, error=error)
 
     n_placed = sum(rec.num_reg_images() for rec in models.values())
     summary = {

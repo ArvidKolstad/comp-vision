@@ -80,6 +80,19 @@ def triangulation_angle(X, C1, C2):
     return np.degrees(np.arccos(np.clip(cos_a, -1.0, 1.0)))
 
 
+def max_triangulation_angle(X, C):
+    """Largest angle in degrees between the rays from several camera centres to one point X.
+
+    The best-conditioned pair of views decides how well the depth of X is known: with angle a,
+    the relative depth error is about sigma_px / (f a) (two-view geometry, small angles).
+    X : (3,) point; C : (n, 3) centres of the cameras that see it. 0 if n < 2.
+    """
+    rays = X[None, :] - C
+    rays = rays / np.linalg.norm(rays, axis=1, keepdims=True)
+    cos_a = rays @ rays.T  # (n, n), cos of every pair's angle; the diagonal is 1
+    return float(np.degrees(np.arccos(np.clip(cos_a.min(), -1.0, 1.0)))) if len(C) > 1 else 0.0
+
+
 def reprojection_error(P, X, x, f):
     """Distance in pixels between the projection of X and the observed points x.
 

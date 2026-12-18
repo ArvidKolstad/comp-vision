@@ -140,6 +140,42 @@ def load_colmap_trajectory(model_dir, names):
     return frames, R, t
 
 
+def load_colmap_points(model_dir):
+    """3D points of a COLMAP model: X (3, N), track length (N,) = number of images that see each
+    point, and its mean reprojection error in pixels (N,)."""
+    rec = pycolmap.Reconstruction(str(model_dir))
+    points = list(rec.points3D.values())
+    X = np.array([p.xyz for p in points]).reshape(-1, 3).T
+    track = np.array([p.track.length() for p in points], dtype=int)
+    error = np.array([p.error for p in points], dtype=float)
+    return X, track, error
+
+
+def load_segments(seq_dir):
+    """Area labels of a sequence from data/<seq>/segments.yaml, as (name, first, last) frame
+    ranges (inclusive) sorted by first frame; [] if the file does not exist.
+
+    Format, one entry per area type, one range or a list of ranges:
+        white_wall: [[0, 200], [1400, 1600]]
+        repetitive: [1800, 2099]
+    Ranges may not overlap: each frame belongs to at most one area (unlabelled = 'other').
+    """
+    path = Path(seq_dir) / "segments.yaml"
+    if not path.exists():
+        return []
+    ranges = []
+    for name, value in (yaml.safe_load(path.read_text()) or {}).items():
+        for first, last in ([value] if np.ndim(value) == 1 else value):
+            if not 0 <= first <= last:
+                raise ValueError(f"{path}: bad range {name}: [{first}, {last}]")
+            ranges.append((name, int(first), int(last)))
+    ranges.sort(key=lambda r: r[1])
+    for (a, _, a_last), (b, b_first, _) in zip(ranges, ranges[1:]):
+        if b_first <= a_last:
+            raise ValueError(f"{path}: {a} and {b} overlap at frame {b_first}")
+    return ranges
+
+
 def read_video(path, step=1):
     """Yield (frame index, timestamp in s, BGR image) for every step-th frame of a video.
 

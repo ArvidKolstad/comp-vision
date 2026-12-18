@@ -1,8 +1,9 @@
-"""Comparing estimated poses with a reference (ground truth or COLMAP)."""
+"""Comparing estimated poses and map points with a reference (ground truth or COLMAP)."""
 
 import warnings
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 
 def rotation_error_deg(R, R_true):
@@ -145,3 +146,101 @@ def loop_gap(C):
     """Distance between the first and last camera centre of a (3, n) path. The video starts and
     ends at the same place, so this is the total drift, with no reference needed."""
     return np.linalg.norm(C[:, -1] - C[:, 0])
+
+
+# Point clouds (M4). Our points are first moved into the reference frame with the Sim(3) of the
+# trajectory alignment (ate), so a wrong trajectory shows up in the cloud error too.
+
+
+def nearest_distances(X_from, X_to):
+    """Distance from each point of X_from (3, n) to its nearest point in X_to (3, m).
+    A k-d tree (scipy) finds the nearest neighbours in O(n log m) instead of comparing all n m pairs."""
+    if X_to.shape[1] == 0:
+        return np.full(X_from.shape[1], np.inf)
+    return cKDTree(X_to.T).query(X_from.T)[0]
+
+
+def median_scene_depth(X, C):
+    """Median distance from the points X (3, n) to their nearest camera centre C (3, m): a scale
+    of the scene in the reference's own units, used to make the threshold tau unit-free."""
+    return float(np.median(nearest_distances(X, C)))
+
+
+def cloud_accuracy(X_est, X_ref, tau):
+    """Accuracy and completeness of an aligned point cloud (Seitz et al. 2006; Knapitsch et al.
+    2017, Tanks and Temples), with X_est already in the reference frame.
+
+        accuracy     d_i = distance from our point i to the nearest reference point
+                     precision P = fraction of our points with d_i < tau (are our points right?)
+        completeness e_j = distance from reference point j to the nearest of our points
+                     recall    R = fraction of reference points with e_j < tau (is the scene covered?)
+        F = 2 P R / (P + R)
+    Both clouds are sparse, so a correct point where the reference has no point nearby still
+    counts as inaccurate; compare areas with each other rather than reading the numbers alone.
+    Returns a dict with the per-point distances d (n,) and e (m,) and the summary numbers.
+    """
+    d = nearest_distances(X_est, X_ref)
+    e = nearest_distances(X_ref, X_est)
+    P, R = float(np.mean(d < tau)), float(np.mean(e < tau))
+    return {"d": d, "e": e, "tau": tau, "precision": P, "recall": R,
+            "f_score": 2 * P * R / (P + R) if P + R > 0 else 0.0,
+            "acc_median": float(np.median(d)), "acc_p90": float(np.percentile(d, 90)),
+            "comp_median": float(np.median(e)), "comp_p90": float(np.percentile(e, 90))}
+
+
+# Per-area analysis (M4): frames are labelled with the area types of data/<seq>/segments.yaml.
+
+
+def area_labels(frames, ranges):
+    """Area name of every frame id, from io.load_segments ranges (name, first, last); 'other' if
+    a frame is in no range. frames : (n,) int. Returns an (n,) object array of names."""
+    frames = np.asarray(frames)
+    labels = np.full(len(frames), "other", dtype=object)
+    for name, first, last in ranges:
+        labels[(frames >= first) & (frames <= last)] = name
+    return labels
+
+
+def by_area(labels, values, reduce=np.nanmedian):
+    """reduce(values) for each area, as a dict area -> number, areas in order of first appearance.
+    values may contain NaN (e.g. no error for a frame that was not tracked); an area with only
+    NaN (nothing tracked there) gives NaN."""
+    values = np.asarray(values, dtype=float)
+    result = {}
+    for a in dict.fromkeys(labels):
+        v = values[labels == a]
+        result[a] = np.nan if np.all(np.isnan(v)) else float(reduce(v))
+    return result
+
+
+def loss_events(frames, success):
+    """Frames where tracking is lost: a failed frame right after a tracked one (or the first
+    frame, if it fails). One event per run of failures, so a 40-frame loss counts once."""
+    success = np.asarray(success, dtype=bool)
+    starts = ~success & np.concatenate([[True], success[:-1]])
+    return np.asarray(frames)[starts]
+
+
+def predicted_depth_error(angle_deg, sigma_px, f):
+    """Relative depth error expected from two views with triangulation angle alpha (theory link).
+
+    Two cameras with baseline b see a point at depth Z with disparity d = f b / Z, so
+        dZ/dd = -Z^2 / (f b)   ->   sigma_Z = Z^2 sigma_d / (f b).
+    With alpha ~ b / Z (small angles) and sigma_d = sqrt(2) sigma_px (noise in both images):
+        sigma_Z / Z ~ sqrt(2) sigma_px / (f alpha)
+    angle_deg : triangulation angle(s) in degrees, sigma_px : pixel noise per image, f : focal
+    length in pixels. Returns sigma_Z / Z (a fraction).
+    """
+    return np.sqrt(2) * sigma_px / (f * np.radians(angle_deg))
+
+
+def binned_median(x, y, edges):
+    """Median of y in each bin [edges[i], edges[i+1]) of x, and the number of samples per bin;
+    NaN for empty bins. Used to compare measured errors per triangulation angle with theory."""
+    x, y = np.asarray(x), np.asarray(y)
+    med, n = [], []
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        sel = (x >= lo) & (x < hi)
+        med.append(np.median(y[sel]) if sel.any() else np.nan)
+        n.append(int(sel.sum()))
+    return np.array(med), np.array(n)

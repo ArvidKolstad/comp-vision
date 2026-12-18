@@ -1,9 +1,11 @@
 import cv2
 import numpy as np
+import pycolmap
+import pytest
 
 from slam.calibration import detect_corners, make_board
-from slam.io import (extract_frames, find_calibration, load_calibration, load_groundtruth_index,
-                     load_sequence)
+from slam.io import (extract_frames, find_calibration, load_calibration, load_colmap_points,
+                     load_groundtruth_index, load_segments, load_sequence)
 
 # A small camera with strong barrel distortion, so straight lines are visibly bent.
 K = np.array([[500.0, 0.0, 322.0], [0.0, 500.0, 238.0], [0.0, 0.0, 1.0]])
@@ -63,3 +65,27 @@ def test_load_sequence_falls_back_to_tum_rgb_txt(tmp_path):
 def test_no_ground_truth_gives_minus_one(tmp_path):
     gt_idx, R_wc, p_wc = load_groundtruth_index(tmp_path, [(0.0, None), (0.1, None)])
     assert list(gt_idx) == [-1, -1] and len(R_wc) == 0
+
+
+def test_load_segments(tmp_path):
+    (tmp_path / "segments.yaml").write_text(
+        "white_wall: [[0, 200], [1400, 1600]]\nrepetitive: [1800, 2099]\ntextured: [300, 1300]\n")
+    assert load_segments(tmp_path) == [("white_wall", 0, 200), ("textured", 300, 1300),
+                                       ("white_wall", 1400, 1600), ("repetitive", 1800, 2099)]
+    assert load_segments(tmp_path / "missing") == []
+
+
+def test_load_segments_rejects_overlap(tmp_path):
+    (tmp_path / "segments.yaml").write_text("white_wall: [0, 200]\ndoorway: [150, 250]\n")
+    with pytest.raises(ValueError, match="overlap"):
+        load_segments(tmp_path)
+
+
+def test_load_colmap_points(tmp_path):
+    rec = pycolmap.Reconstruction()
+    rec.add_point3D(np.array([1.0, 2.0, 3.0]), pycolmap.Track(), np.zeros(3, np.uint8))
+    rec.add_point3D(np.array([4.0, 5.0, 6.0]), pycolmap.Track(), np.zeros(3, np.uint8))
+    rec.write(str(tmp_path))
+    X, track, error = load_colmap_points(tmp_path)
+    assert X.shape == (3, 2) and track.shape == (2,) and error.shape == (2,)
+    assert np.allclose(np.sort(X[0]), [1.0, 4.0])
