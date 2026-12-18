@@ -62,14 +62,19 @@ def main():
     timings["extract_s"] = time.time() - tic
 
     # 2. Match image pairs; each pair is verified with RANSAC on E / F / H (COLMAP default).
+    # Guided matching: after verification, match the pair again but only near the epipolar
+    # lines of the found geometry, so on repeated patterns (tiles, lace) a twin elsewhere in the
+    # image no longer makes the ratio test reject the right match.
     tic = time.time()
+    matching = pycolmap.FeatureMatchingOptions()
+    matching.guided_matching = cfg["guided_matching"]
     if cfg["matching"] == "sequential":
         pairing = pycolmap.SequentialPairingOptions()
         pairing.overlap = cfg["overlap"]
         pairing.quadratic_overlap = True        # also match 2, 4, 8, ... steps ahead
-        pycolmap.match_sequential(db, pairing_options=pairing, device=device)
+        pycolmap.match_sequential(db, matching_options=matching, pairing_options=pairing, device=device)
     else:
-        pycolmap.match_exhaustive(db, device=device)
+        pycolmap.match_exhaustive(db, matching_options=matching, device=device)
     timings["match_s"] = time.time() - tic
 
     # 3. Incremental mapping. K stays fixed: bundle adjustment refines only poses and points.
@@ -94,6 +99,7 @@ def main():
         "images_used": len(used),
         "frame_step": cfg["frame_step"],
         "matching": cfg["matching"],
+        "guided_matching": cfg["guided_matching"],
         "reference_model": best,
         "models": {int(i): {"images": rec.num_reg_images(), "points": rec.num_points3D(),
                             "mean_reproj_err_px": float(rec.compute_mean_reprojection_error())}

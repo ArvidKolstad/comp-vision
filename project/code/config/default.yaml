@@ -68,7 +68,8 @@ colmap: # reference reconstruction (scripts/run_colmap_reference.py)
   frame_step: 3 # use every n-th frame (CLAUDE.md: every 3rd-5th)
   matching: sequential # video: match each image with its neighbours (exhaustive = all pairs)
   overlap: 10 # sequential: neighbours matched per image (+ 2, 4, 8, ... steps ahead)
-  device: auto # auto / cpu / cuda (cuda needs the pycolmap-cuda12 build, backlog R3)
+  guided_matching: false # re-match each verified pair along its epipolar lines (helps on repeated patterns; COLMAP default off)
+  device: auto # auto = cuda if available, else cpu; CPU and GPU SIFT differ (VLFeat vs SiftGPU), so make all references on one device
   seed: 0 # COLMAP's RANSAC and mapping randomness
 
 frames: # video -> frames (scripts/extract_frames.py)
