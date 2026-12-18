@@ -12,8 +12,10 @@ init: # two-view initialisation (src/slam/initialisation.py)
 
 features: # SIFT detection (src/slam/features.py, detect_sift)
   n_features: 2000 # strongest keypoints kept per frame (raise for 1080p)
-  contrast_threshold: 0.04 # OpenCV default; lower finds more (weaker) points on plain surfaces
+  contrast_threshold: 0.01 # OpenCV default; lower finds more (weaker) points on plain surfaces
   rootsift: true # RootSIFT descriptors (Arandjelovic & Zisserman 2012)
+  grid_cols: 8 # > 0 with grid_rows: keep the strongest keypoints per image cell (spread over the image); 0 = off
+  grid_rows: 5 # e.g. 8 x 5 for 16:9 video, 4 x 3 for TUM's 4:3
 
 matching: # descriptor matching (match_descriptors)
   ratio: 0.8 # Lowe's ratio test, d1 < ratio * d2
