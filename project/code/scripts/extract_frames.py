@@ -14,6 +14,8 @@ pinhole images with the same K.
 import argparse
 from pathlib import Path
 
+import yaml
+
 from slam.io import extract_frames, load_calibration
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,12 +28,16 @@ def main():
     parser.add_argument("--calib", default=ROOT / "data" / "calib" / "iphone16.yaml", type=Path,
                         help="calibration of the raw video (scripts/calibrate.py)")
     parser.add_argument("--data-dir", default=ROOT / "data", type=Path)
-    parser.add_argument("--step", type=int, default=1, help="keep every n-th frame")
-    parser.add_argument("--quality", type=int, default=95, help="JPEG quality")
+    parser.add_argument("--config", default="config/default.yaml")
+    parser.add_argument("--step", type=int, help="override config frames.step")
+    parser.add_argument("--quality", type=int, help="override config frames.jpeg_quality")
     args = parser.parse_args()
+    fc = yaml.safe_load((ROOT / args.config).read_text())["frames"]
+    step = args.step or fc["step"]
+    quality = args.quality or fc["jpeg_quality"]
 
     K, dist, size = load_calibration(args.calib)
-    n, K_new = extract_frames(args.video, args.data_dir / args.seq, K, dist, size, args.step, args.quality)
+    n, K_new = extract_frames(args.video, args.data_dir / args.seq, K, dist, size, step, quality)
     print(f"{n} frames -> {args.data_dir / args.seq}; K_new fx {K_new[0, 0]:.1f} "
           f"(zoom {100 * (K_new[0, 0] / K[0, 0] - 1):+.1f} % to avoid black borders), "
           f"cx {K_new[0, 2]:.1f}, cy {K_new[1, 2]:.1f}")

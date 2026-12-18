@@ -110,7 +110,7 @@ def main():
     parser.add_argument("--calib", default="data/calib/tum_fr3.yaml")
     parser.add_argument("--config", default="config/default.yaml")
     parser.add_argument("--start", type=int, help="reference frame (default: first with ground truth)")
-    parser.add_argument("--max-frames", type=int, default=150, help="init search window")
+    parser.add_argument("--max-frames", type=int, help="override config init_search.window")
     parser.add_argument("--n-track", type=int, default=150, help="frames to track after the pair")
     parser.add_argument("--overlay-frame", type=int, help="default: last successful frame")
     args = parser.parse_args()
@@ -129,7 +129,8 @@ def main():
     def features(k):
         return load_or_detect(cache, k, load_gray(frames[k][1]), cfg["features"])
 
-    pair, _ = find_initial_pair(features, K, cfg, start, len(frames), args.max_frames)
+    window = args.max_frames or cfg["init_search"]["window"]
+    pair, _ = find_initial_pair(features, K, cfg, start, len(frames), window)
     if pair is None:
         print(f"No initial pair found from frame {start}; run init_demo.py to see why.")
         return

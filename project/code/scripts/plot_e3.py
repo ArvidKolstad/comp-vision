@@ -32,12 +32,13 @@ def main():
     parser.add_argument("--ref", required=True)
     parser.add_argument("--run", action="append", required=True, help='"label=path[:final]"')
     parser.add_argument("--out", required=True, type=Path, help="output path without extension")
-    parser.add_argument("--window-s", type=float, default=5.0, help="scale-ratio window, seconds")
+    parser.add_argument("--window-s", type=float, help="override config evaluation.plot_scale_window_s")
     parser.add_argument("--units-scale", type=float, help="multiply reference units by this (to metres)")
     parser.add_argument("--config", default="config/default.yaml")
     args = parser.parse_args()
 
-    fps = yaml.safe_load((ROOT / args.config).read_text())["evaluation"]["fps"]
+    ec = yaml.safe_load((ROOT / args.config).read_text())["evaluation"]
+    fps, window_s = ec["fps"], args.window_s or ec["plot_scale_window_s"]
     u = args.units_scale or 1.0
     unit = "cm" if (args.units_scale or args.ref.startswith("tum:")) else "ref. units"
     to_unit = 100 * u if unit == "cm" else 1.0
@@ -54,7 +55,7 @@ def main():
         frames = f_est[ie]
         C_est, C_ref = camera_centres(R_est[ie], t_est[ie]), camera_centres(R_ref[ir], t_ref[ir])
         a = ate(C_est, C_ref)
-        w = rpe(frames, R_est[ie], t_est[ie], R_ref[ir], t_ref[ir], round(fps * args.window_s), a["s"])
+        w = rpe(frames, R_est[ie], t_est[ie], R_ref[ir], t_ref[ir], round(fps * window_s), a["s"])
 
         # (a) ATE error per frame, (b) scale ratio per window.
         axes[0].plot(frames, to_unit * a["errors"], color=colour, lw=1.0,
@@ -64,7 +65,7 @@ def main():
     axes[0].set(title="(a) Position error after Sim(3) alignment", xlabel="frame",
                 ylabel=f"ATE error [{unit}]")
     axes[1].axhline(1.0, color=REF_COLOUR, lw=0.8, ls="--")
-    axes[1].set(title=f"(b) Scale ratio over {args.window_s:g} s windows (1 = no scale drift)",
+    axes[1].set(title=f"(b) Scale ratio over {window_s:g} s windows (1 = no scale drift)",
                 xlabel="frame (window start)", ylabel="ours / reference")
     for ax in axes:
         ax.grid(alpha=0.3)

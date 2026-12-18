@@ -4,7 +4,7 @@ ground truth (if there is one), and plot it.
     uv run python scripts/init_demo.py --seq tum_fr3_structure_texture_far
 
 The search is the one run_slam uses (slam.initialisation.InitSearch): frame --start is the
-reference, and it moves forward after --max-frames frames without an accepted pair.
+reference, and it moves forward when its matches run out or after init_search.window frames.
 Writes results/init_demo/<seq>/: log.csv (every tried pair), matches.png, map_3d.png.
 """
 
@@ -96,8 +96,8 @@ def main():
         "--start", type=int, help="reference frame (default: first with ground truth)"
     )
     parser.add_argument(
-        "--max-frames", type=int, default=150,
-        help="frames tried per reference frame before it moves forward (as run_slam)",
+        "--max-frames", type=int,
+        help="override config init_search.window (frames per reference frame)",
     )
     parser.add_argument("--end", type=int, help="last frame to try (default: end of the video)")
     args = parser.parse_args()
@@ -115,7 +115,8 @@ def main():
         return load_or_detect(seq_dir / "cache", k, load_gray(frames[k][1]), cfg["features"])
 
     end = len(frames) if args.end is None else min(len(frames), args.end + 1)
-    pair, log = find_initial_pair(features, K, cfg, start, end, args.max_frames)
+    window = args.max_frames or cfg["init_search"]["window"]
+    pair, log = find_initial_pair(features, K, cfg, start, end, window)
 
     with open(out / "log.csv", "w", newline="") as f:
         fields = list(

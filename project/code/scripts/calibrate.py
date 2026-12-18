@@ -8,9 +8,10 @@
 3. Calibrate:
     uv run python scripts/calibrate.py --video data/calib/checkerboard.mov --square-mm 37.0
 
-Every --step-th frame is searched for the board; blurred frames (sharpness below half the median)
-are dropped and at most --max-views frames, spread over the video, are used. Views with a high
-error are dropped in a second pass (slam.calibration.calibrate). Distortion: k1, k2 only, unless
+Settings are in config/default.yaml, section calibration (command-line options override them).
+Every step-th frame is searched for the board; blurred frames (sharpness below min_sharpness_ratio
+times the median) are dropped and at most max_views frames, spread over the video, are used. Views
+with a high error are dropped in a second pass (slam.calibration.calibrate, max_err_factor). Distortion: k1, k2 only, unless
 --full-dist (k1 k2 p1 p2 k3), which can overfit where the board was rarely seen.
 Writes --out (K, dist, image_size, like tum_fr3.yaml), an undistortion preview and a coverage image
 next to it. Coverage: every used corner as a dot; the board must reach the image edges and
@@ -56,13 +57,14 @@ def main():
         description="Checkerboard calibration from a video."
     )
     parser.add_argument("--video", type=Path)
-    parser.add_argument("--cols", type=int, default=9, help="inner corners per row")
-    parser.add_argument("--rows", type=int, default=6, help="inner corners per column")
+    parser.add_argument("--config", default="config/default.yaml")
+    parser.add_argument("--cols", type=int, help="override config calibration.cols (inner corners per row)")
+    parser.add_argument("--rows", type=int, help="override config calibration.rows (inner corners per column)")
     parser.add_argument(
         "--square-mm", type=float, help="measured side of one square on the screen"
     )
-    parser.add_argument("--step", type=int, default=10, help="search every n-th frame")
-    parser.add_argument("--max-views", type=int, default=40)
+    parser.add_argument("--step", type=int, help="override config calibration.step")
+    parser.add_argument("--max-views", type=int, help="override config calibration.max_views")
     parser.add_argument("--full-dist", action="store_true",
                         help="estimate k1 k2 p1 p2 k3 instead of only k1 k2")
     parser.add_argument(
@@ -72,9 +74,13 @@ def main():
         "--make-board", type=Path, help="only write the board image to this file"
     )
     parser.add_argument(
-        "--square-px", type=int, default=140, help="square size of the board image"
+        "--square-px", type=int, help="override config calibration.square_px"
     )
     args = parser.parse_args()
+    cc = yaml.safe_load((ROOT / args.config).read_text())["calibration"]
+    for key in ("cols", "rows", "square_px", "step", "max_views"):   # command line wins
+        if getattr(args, key) is None:
+            setattr(args, key, cc[key])
 
     if args.make_board:
         board = make_board(args.cols, args.rows, args.square_px)
@@ -103,7 +109,7 @@ def main():
             "too few views; check --cols/--rows (inner corners) and the video"
         )
 
-    sharp = [f for f in found if f[2] >= 0.5 * np.median([f[2] for f in found])]
+    sharp = [f for f in found if f[2] >= cc["min_sharpness_ratio"] * np.median([f[2] for f in found])]
     pick = np.unique(
         np.linspace(0, len(sharp) - 1, min(args.max_views, len(sharp)))
         .round()
@@ -112,7 +118,7 @@ def main():
     views = [sharp[i] for i in pick]
     res = calibrate(
         [c for _, c, _ in views], image_size, args.cols, args.rows, args.square_mm,
-        simple_dist=not args.full_dist,
+        max_err_factor=cc["max_err_factor"], simple_dist=not args.full_dist,
     )
 
     K, dist = res["K"], res["dist"]

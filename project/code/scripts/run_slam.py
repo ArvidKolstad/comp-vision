@@ -3,16 +3,17 @@ then per frame track -> keyframe decision -> mapping, and compare with the groun
 
     uv run python scripts/run_slam.py --seq tum_fr3_structure_texture_far
 
-The run starts with a search for the first init pair: frame --start is the reference, and it moves
-forward after --max-frames frames without an accepted pair (e.g. a video that starts at a white wall).
-Frames before the first pair are logged as 'search' (not tracked).
+The run starts with a search for the first init pair (slam.initialisation.InitSearch): frame --start
+is the reference, and it moves forward when its matches run out or after init_search.window frames
+without an accepted pair (e.g. a video that starts at a white wall). Frames before the first pair
+are logged as 'search' (not tracked).
 Tracking loss (step 8), per frame:
   track     tracked against the local map of the reference keyframe;
   reloc     tracking failed, but relocalisation against all keyframes of the current map found
             the place; that keyframe becomes the reference;
   lost      both failed; after run.max_lost such frames in a row a re-init search starts:
   search    each frame tries relocalisation first, then a new init pair (reference frame, this
-            frame); the reference frame moves forward if no pair is found within run.reinit_window;
+            frame), with the same InitSearch as the first init;
   init      a pair was accepted: a new segment starts, a new map with its own world frame and scale.
 Older segments are kept but not tracked against again (merging them would be loop closure, E6).
 With ba.mode local, local bundle adjustment refines the newest keyframes and their points after
@@ -140,8 +141,8 @@ def main():
     parser.add_argument("--calib", help="default: data/<seq>/calib.yaml, else the TUM camera")
     parser.add_argument("--config", default="config/default.yaml")
     parser.add_argument("--start", type=int, help="reference frame (default: first with ground truth)")
-    parser.add_argument("--max-frames", type=int, default=150,
-                        help="first init: frames tried per reference frame before it moves forward")
+    parser.add_argument("--max-frames", type=int,
+                        help="override config init_search.window (frames per reference frame)")
     parser.add_argument("--max-frames-run", type=int, help="stop after this many frames after --start "
                         "(default: all)")
     parser.add_argument("--ba", choices=["off", "local", "local+global"], help="override ba.mode (E3)")
@@ -218,11 +219,10 @@ def main():
     end = len(frames) if args.max_frames_run is None else min(len(frames), start + 1 + args.max_frames_run)
     segments, log = [], []
     lost = 0            # failed frames in a row
-    # The first init is a search like the re-init after a loss (InitSearch, shared with init_demo):
-    # the reference frame waits up to --max-frames frames for a partner and then moves forward, so
-    # a video that starts at a white wall waits for texture instead of failing. Later searches
-    # move on after run.reinit_window.
-    search = InitSearch(start, args.max_frames, K, cfg, features)   # None while tracking
+    # The first init is the same search as the re-init after a loss (InitSearch, shared with
+    # init_demo), so a video that starts at a white wall waits for texture instead of failing.
+    window = args.max_frames or cfg["init_search"]["window"]
+    search = InitSearch(start, window, K, cfg, features)   # None while tracking
     no_map = {"success": False, "reason": "no map yet", "n_local": 0, "n_matches": 0, "n_inliers": 0,
               "inlier_ratio": 0.0, "err_px_before": np.nan, "err_px_after": np.nan, "lm_iter": 0}
     for k in range(start + 1, end):
@@ -261,7 +261,7 @@ def main():
             lost += 1
             row["state"] = "lost"
             if search is None and lost >= rc["max_lost"]:
-                search = InitSearch(k, rc["reinit_window"], K, cfg, features)
+                search = InitSearch(k, window, K, cfg, features)
                 print(f"Lost: {lost} failed frames in a row; searching for a new init pair from frame {k}")
             elif search is not None:
                 row["state"] = "search"

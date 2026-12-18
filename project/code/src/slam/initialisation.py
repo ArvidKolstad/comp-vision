@@ -94,10 +94,13 @@ class InitSearch:
     """Causal search for an initial pair with a sliding reference frame.
 
     Frame ref is kept as the first frame of the pair while later frames k are tried as its
-    partner (more parallax as the camera moves). If no pair is accepted within `window` frames
-    of ref, ref moves to the current frame: a reference on a white wall or a blurred frame would
-    otherwise block the search for good. run_slam uses it for the first init (window --max-frames)
-    and after a tracking loss (run.reinit_window); init_demo and track_demo through find_initial_pair.
+    partner (more parallax as the camera moves). ref moves to the current frame when
+      - the pair has too few matches: the reference's view has left the image, and no later
+        frame brings it back (ORB-SLAM2 drops its reference below 100 matches as well), or
+      - no pair was accepted within `window` frames of ref (e.g. a white wall: plenty of matches,
+        but always "planar scene").
+    run_slam uses it for the first init and after a tracking loss, init_demo and track_demo
+    through find_initial_pair; the window is config init_search.window.
     """
 
     def __init__(self, ref, window, K, cfg, features):
@@ -113,8 +116,8 @@ class InitSearch:
         row = {"ref": self.ref, "frame": k, **info}
         if result is not None:
             return (result, self.ref, k, kp_a, kp_b, pairs), row
-        if k - self.ref >= self.window:
-            self.ref = k  # this reference found no partner: try a newer one
+        if info["reason"] == "too few matches" or k - self.ref >= self.window:
+            self.ref = k  # this reference will not find a partner: try a newer one
         return None, row
 
 

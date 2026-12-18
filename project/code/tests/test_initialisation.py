@@ -45,37 +45,46 @@ def test_too_few_matches_is_rejected():
     assert result is None and info["reason"] == "too few matches"
 
 
-def video(n_blank=6, n_frames=14, step=0.15, seed=0):
-    """A fake video: frames 0 .. n_blank-1 show nothing matchable (random descriptors, like a
-    white wall); from frame n_blank on, camera k sees one scene and moves `step` sideways per
-    frame. Returns the scene's K and features(k) -> (kp_px, desc)."""
+def video(start="blank", n_start=6, n_frames=14, step=0.15, seed=0):
+    """A fake video. Frames 0 .. n_start-1 are a hard start:
+        start="blank" : nothing matchable (random descriptors), like a featureless wall;
+        start="plane" : a textured plane seen by a camera moving sideways (plenty of matches,
+                        but every pair is "planar scene"), like a poster on a wall.
+    From frame n_start on, camera k sees one 3D scene and moves `step` sideways per frame.
+    Returns the scene's K and features(k) -> (kp_px, desc)."""
     s = make_scene(n_points=300, n_cameras=n_frames, baseline=step, noise_px=0.5, seed=seed)
+    wall = make_scene(n_points=300, n_cameras=n_frames, baseline=step, noise_px=0.5, planar=True,
+                      seed=seed + 1)
     rng = np.random.default_rng(seed)
-    desc = rng.random((300, 128)).astype(np.float32)
+    desc, wall_desc = rng.random((2, 300, 128)).astype(np.float32)
+    noisy = lambda d: d + rng.normal(scale=0.01, size=d.shape).astype(np.float32)
 
     def features(k):
-        if k < n_blank:
-            return rng.uniform(0, 600, (2, 300)), rng.random((300, 128)).astype(np.float32)
-        return s.x_px[k][:2], desc + rng.normal(scale=0.01, size=desc.shape).astype(np.float32)
+        if k >= n_start:
+            return s.x_px[k][:2], noisy(desc)
+        if start == "plane":
+            return wall.x_px[k][:2], noisy(wall_desc)
+        return rng.uniform(0, 600, (2, 300)), rng.random((300, 128)).astype(np.float32)
     return s.K, features
 
 
 CFG = {"init": {}, "matching": {}}   # function defaults
 
 
-def test_init_search_slides_past_a_blank_start():
-    """Window 3: reference 0 gets frames 1-3, then the reference slides to 3 and 6. Frame 6 is the
-    first one with texture; its pair with frame 7 has enough parallax and is accepted."""
-    K, features = video()
-    pair, log = find_initial_pair(features, K, CFG, start=0, end=14, window=3)
-    assert pair is not None
-    result, ref, k = pair[:3]
-    assert (ref, k) == (6, 7) and result["X"].shape[1] > 100
-    assert [row["ref"] for row in log] == [0, 0, 0, 3, 3, 3, 6]
-
-
-def test_init_search_without_sliding_gives_up():
-    """A fixed reference (window longer than the video) on the blank start never finds a pair."""
-    K, features = video()
+def test_init_search_slides_when_matches_run_out():
+    """Blank start: every pair has too few matches, so the reference moves on at once, frame by
+    frame, without waiting for the window; frame 6 is the first with texture, (6, 7) is accepted."""
+    K, features = video("blank")
     pair, log = find_initial_pair(features, K, CFG, start=0, end=14, window=100)
-    assert pair is None and len(log) == 13 and {row["ref"] for row in log} == {0}
+    assert pair is not None and pair[1:3] == (6, 7) and pair[0]["X"].shape[1] > 100
+    assert [row["ref"] for row in log] == [0, 1, 2, 3, 4, 5, 6]
+
+
+def test_init_search_slides_after_the_window():
+    """Planar start: plenty of matches but always "planar scene", so the reference only moves
+    after the window (3 frames): 0 -> 3 -> 6. (3, 6) has too few matches (another scene)."""
+    K, features = video("plane")
+    pair, log = find_initial_pair(features, K, CFG, start=0, end=14, window=3)
+    assert pair is not None and pair[1:3] == (6, 7)
+    assert [row["ref"] for row in log] == [0, 0, 0, 3, 3, 3, 6]
+    assert {row["reason"] for row in log[:5]} == {"planar scene or pure rotation"}
