@@ -50,7 +50,8 @@ ba: # bundle adjustment (src/slam/bundle_adjustment.py, local_ba)
   global_iters: [10, 20] # the same for the global BA at the end
 
 run: # main loop (scripts/run_slam.py)
-  max_lost: 10 # stop after this many failed frames in a row (re-initialisation = step 8)
+  max_lost: 10 # after this many failed frames in a row (relocalisation failed too), search for a new init pair
+  reinit_window: 30 # re-init search: move the reference frame forward when no pair is found within this many frames
 
 evaluation: # comparing a trajectory with a reference (src/slam/evaluation.py)
   fps: 30 # frame rate of the video, turns seconds into frame steps

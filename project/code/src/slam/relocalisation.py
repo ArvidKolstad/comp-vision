@@ -49,6 +49,8 @@ def relocalise(m, kp_px, desc, K, n_candidates=3, min_inliers=50, tracking=None,
     Returns the track_frame result of the winning candidate (success, R, t, matches, ...) with
         ref_kf     : its keyframe id (None on failure)
         candidates : list of (keyframe id, n_matches, n_inliers) for the log
+        top_ranked : (keyframe id, n_matches) of the most similar keyframe, also when it has too
+                     few matches to be a candidate (shows how close relocalisation came)
     and on failure reason "no candidate" (no keyframe has enough matches) or "not verified".
     """
     tracking = {**(tracking or {}), "min_inliers": min_inliers}
@@ -71,4 +73,5 @@ def relocalise(m, kp_px, desc, K, n_candidates=3, min_inliers=50, tracking=None,
     if not best["success"]:
         best.update(ref_kf=None, reason="no candidate" if not candidates else "not verified")
     best["candidates"] = candidates
+    best["top_ranked"] = (int(kf_ids[0]), int(n_matches[0])) if len(kf_ids) else (-1, 0)
     return best
