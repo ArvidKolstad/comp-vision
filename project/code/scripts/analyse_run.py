@@ -14,7 +14,9 @@ evaluation.min_segment_s are left out. Then:
     theory link                     (measured relative depth error vs. triangulation angle)
 Writes to --out (default <run>/analysis): metrics.yaml, per_area.csv, per_frame.csv,
 areas.png (diagnostics over the frame index, areas shaded), trajectory.png, cloud.png,
-theory.png, area_table.png, and cloud_error.ply / reference.ply for Open3D or MeshLab:
+cloud_bands.png (binned error maps from above, one per height band), theory.png, area_table.png,
+and cloud_error.ply / reference.ply for Open3D or
+MeshLab:
     uv run python -c "import open3d as o3d; o3d.visualization.draw_geometries(
         [o3d.io.read_point_cloud('<out>/cloud_error.ply'), o3d.io.read_point_cloud('<out>/reference.ply')])"
 """
@@ -34,8 +36,8 @@ from matplotlib.colors import ListedColormap, Normalize
 from scipy.spatial import cKDTree
 
 from slam.evaluation import (apply_sim3, area_labels, ate, binned_median, by_area, camera_centres,
-                             cloud_accuracy, loss_events, match_frames, median_scene_depth,
-                             predicted_depth_error)
+                             cell_stats, cloud_accuracy, loss_events, match_frames,
+                             median_scene_depth, predicted_depth_error)
 from slam.io import find_calibration, load_calibration, load_colmap_points, load_segments, load_sequence
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,6 +130,18 @@ def top_view(C_ref):
     mean = C_ref.mean(axis=1, keepdims=True)
     U = np.linalg.svd(C_ref - mean)[0][:, :2]
     return lambda X: U.T @ (X - mean)
+
+
+def scene_axes(C_ref, X_ref):
+    """(mean, U): U[:, :2] the path's main plane (top view), U[:, 2] 'up'. COLMAP's own up axis is
+    arbitrary; a walk is roughly level, so the normal of the path's plane is close to vertical.
+    Its sign is chosen so that most reference points lie below the cameras (floor and furniture
+    are seen more than the ceiling)."""
+    mean = C_ref.mean(axis=1, keepdims=True)
+    U = np.linalg.svd(C_ref - mean)[0]
+    if np.median(U[:, 2] @ (X_ref - mean)) > 0:
+        U[:, 2] = -U[:, 2]
+    return mean, U
 
 
 def main():
@@ -241,6 +255,9 @@ def main():
     plot_cloud(X_est, X_ref, acc, tau, proj, out / "cloud.png")
     plot_theory(p_angle, rel_err, edges, med, n_bin, sigma_px, f, out / "theory.png")
     plot_table(table, out / "area_table.png")
+    cell, min_pts = ec["cloud_cell_rel"] * depth_ref, ec["cloud_min_points"]
+    plot_cloud_bands(X_est, acc["d"], tau, scene_axes(C_ref, X_ref), C_ref, cell, min_pts,
+                     ec["cloud_height_bands"], out / "cloud_bands.png")
     norm = Normalize(0, 3 * tau)
     write_ply(out / "cloud_error.ply", X_est, ERROR_CMAP(norm(acc["d"]))[:, :3])
     write_ply(out / "reference.ply", X_ref, np.full((X_ref.shape[1], 3), 0.75))
@@ -266,7 +283,8 @@ def plot_areas(log, labels, ate_rel, losses, ranges, colours, path):
               (100 * ate_rel, "ATE error [% of scene depth]")]
     for i, (ax, (y, name)) in enumerate(zip(axes, panels)):
         shade_areas(ax, ranges, colours, label=i == 0)
-        ax.plot(k, y, color=REF_GREY, lw=1)
+        has = ~np.isnan(y)   # ATE exists only on reference frames (every 3rd): skip the gaps
+        ax.plot(k[has], y[has], color=REF_GREY, lw=1)
         for loss in losses:
             ax.axvline(loss, color="#d03b3b", lw=0.8, ls=":")
         ax.set(ylabel=name)
@@ -330,6 +348,43 @@ def plot_cloud(X_est, X_ref, acc, tau, proj, path):
         ax.spines[:].set_visible(False)
     fig.tight_layout()
     fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_cloud_bands(X_est, d, tau, axes3, C_ref, cell, min_pts, n_bands, path):
+    """Binned error maps seen from above, one column per height band (equal point counts, low =
+    floor). Row 1: median distance to the reference per cell; row 2: share of points farther
+    than tau. Dark = bad in both; cells with fewer than min_pts points stay empty."""
+    mean, U = axes3
+    P = U.T @ (X_est - mean)                       # rows: top-view x, y and height
+    xy, h = P[:2], P[2]
+    lo, hi = np.percentile(xy, 1, axis=1), np.percentile(xy, 99, axis=1)   # ignore far outliers
+    shape = np.ceil((hi - lo) / cell).astype(int)
+    edges = np.percentile(h, np.linspace(0, 100, n_bands + 1))
+    path_xy = (U.T @ (C_ref - mean))[:2]
+    rows = [(d, np.median, Normalize(0, 3 * tau), f"median distance (tau = {tau:.3g})"),
+            (d > tau, np.mean, Normalize(0, 1), "share of points farther than tau")]
+    fig, axes = plt.subplots(2, n_bands, figsize=(4.2 * n_bands, 8), squeeze=False)
+    for b in range(n_bands):
+        sel = (h >= edges[b]) & (h <= edges[b + 1])
+        inside = sel & np.all((xy >= lo[:, None]) & (xy < hi[:, None]), axis=0)
+        for r, (values, reduce, norm, label) in enumerate(rows):
+            cells, _, stat, _ = cell_stats(xy[:, inside], values[inside], cell, min_pts, lo, reduce)
+            grid = np.full(shape[::-1], np.nan)          # (rows = y, cols = x)
+            grid[cells[:, 1], cells[:, 0]] = stat
+            ax = axes[r, b]
+            im = ax.imshow(grid, origin="lower", extent=(lo[0], hi[0], lo[1], hi[1]), cmap=ERROR_CMAP,
+                           norm=norm, interpolation="nearest")
+            ax.plot(*path_xy, color=MUTED, lw=0.8)
+            ax.set_xticks([]), ax.set_yticks([])
+            ax.spines[:].set_visible(False)
+            if r == 0:
+                name = ["low", "middle", "high"][b] if n_bands == 3 else f"band {b + 1}"
+                ax.set_title(f"{name} ({sel.sum()} points)", fontsize=9)
+            if b == n_bands - 1:
+                fig.colorbar(im, ax=axes[r, :], shrink=0.8, label=label)
+    fig.suptitle("Point error from above, per height band (grey line: camera path)", fontsize=10)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 

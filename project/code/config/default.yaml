@@ -63,6 +63,9 @@ evaluation: # comparing a trajectory with a reference (src/slam/evaluation.py)
   drift_scale_window_s: 3.0 # total-drift curve: scale from the first seconds only (1 s gave a 5 % scale error)
   plot_scale_window_s: 5.0 # scale-ratio window in the E3 figure (scripts/plot_e3.py)
   cloud_tau_rel: 0.02 # point-cloud threshold tau as a fraction of the reference's median scene depth (unit-free)
+  cloud_cell_rel: 0.1 # cell side of the binned error maps (cloud_bands.png), as a fraction of the scene depth
+  cloud_min_points: 5 # cells with fewer points stay empty (one wrong point should not colour a cell)
+  cloud_height_bands: 3 # top-view maps per height band (low / middle / high, equal point counts)
   min_segment_s: 3.0 # shorter segments (after a tracking loss) are listed but not aligned: scale and drift undefined
 
 colmap: # reference reconstruction (scripts/run_colmap_reference.py)

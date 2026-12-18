@@ -244,3 +244,25 @@ def binned_median(x, y, edges):
         med.append(np.median(y[sel]) if sel.any() else np.nan)
         n.append(int(sel.sum()))
     return np.array(med), np.array(n)
+
+
+def cell_stats(X, values, cell, min_count=1, origin=None, reduce=np.median):
+    """reduce(values) (default the median) per cell of a regular grid with side `cell`, in any dimension (2D maps,
+    3D voxels): a mean picture of an error that is too noisy to read point by point.
+
+    Point i lies in cell floor((X_i - origin) / cell). Cells with fewer than min_count points are
+    dropped, so a single wrong point does not colour a whole cell.
+    X : (d, n) points, values : (n,). origin : (d,) grid corner, default the minimum of X.
+    reduce=np.mean of a 0/1 value gives a share per cell (e.g. of points outside tau).
+    Returns cells (k, d) integer cell indices, centres (d, k), the statistic (k,) and counts (k,).
+    """
+    X, values = np.asarray(X, dtype=float), np.asarray(values, dtype=float)
+    origin = X.min(axis=1) if origin is None else np.asarray(origin, dtype=float)
+    idx = np.floor((X - origin[:, None]) / cell).astype(int).T            # (n, d)
+    cells, inverse, counts = np.unique(idx, axis=0, return_inverse=True, return_counts=True)
+    order = np.argsort(inverse.ravel(), kind="stable")                    # group points by cell
+    groups = np.split(values[order], np.cumsum(counts)[:-1])
+    stats = np.array([reduce(g) for g in groups])
+    keep = counts >= min_count
+    centres = origin[:, None] + (cells[keep].T + 0.5) * cell
+    return cells[keep], centres, stats[keep], counts[keep]

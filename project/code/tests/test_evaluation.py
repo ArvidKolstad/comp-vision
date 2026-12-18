@@ -9,6 +9,7 @@ from slam.evaluation import (
     area_labels,
     binned_median,
     by_area,
+    cell_stats,
     ate,
     camera_centres,
     cloud_accuracy,
@@ -331,3 +332,19 @@ def test_binned_median():
     med, n = binned_median([0.5, 1.5, 1.6, 3.5], [1.0, 2.0, 4.0, 9.0], np.array([0, 1, 2, 3, 4]))
     assert np.allclose(med[[0, 1, 3]], [1.0, 3.0, 9.0]) and np.isnan(med[2])
     assert list(n) == [1, 2, 0, 1]
+
+
+def test_cell_stats_2d_and_3d():
+    """Two 2D cells of side 1 with known values, one point alone in a third cell (dropped with
+    min_count 2); the same in 3D."""
+    X = np.array([[0.1, 0.2, 0.3, 1.5, 1.6, 1.7, 5.0],
+                  [0.1, 0.5, 0.9, 0.2, 0.4, 0.6, 5.0]])
+    values = np.array([1.0, 2.0, 9.0, 4.0, 5.0, 6.0, 100.0])
+    cells, centres, med, n = cell_stats(X, values, cell=1.0, min_count=2, origin=[0.0, 0.0])
+    assert cells.tolist() == [[0, 0], [1, 0]] and med.tolist() == [2.0, 5.0] and n.tolist() == [3, 3]
+    assert np.allclose(centres, [[0.5, 1.5], [0.5, 0.5]])
+    X3 = np.vstack([X, np.zeros(7)])
+    _, _, med3, _ = cell_stats(X3, values, cell=1.0, min_count=2, origin=[0.0, 0.0, 0.0])
+    assert med3.tolist() == [2.0, 5.0]
+    _, _, share, _ = cell_stats(X, values > 4.5, cell=1.0, min_count=2, origin=[0.0, 0.0], reduce=np.mean)
+    assert np.allclose(share, [1 / 3, 2 / 3])   # share of points above 4.5 per cell
