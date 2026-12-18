@@ -97,8 +97,30 @@ class Map:
         for kf_id, kp_idx in self.points.pop(pid).observations.items():
             self.keyframes[kf_id].point_ids[kp_idx] = -1
 
-    def local_points(self, n_keyframes):
-        """Map points seen in the last n keyframes, as arrays for matching a new frame.
+    def covisible_keyframes(self, kf_id, n):
+        """Keyframe kf_id and the n - 1 keyframes that look at the same part of the scene.
+
+        Covisibility weight = number of map points both keyframes see,
+            w(a, b) = |points(a) ∩ points(b)|,
+        counted by walking kf_id's points and their observations (Mur-Artal et al. 2015, Sec. III-C,
+        keep this as a graph; here it is computed when needed, so it can never go out of date).
+        Order: kf_id first, then by weight (ties: newer first). If fewer than n - 1 keyframes share
+        a point, the newest remaining ones fill the list: a neighbour that sees the same area may
+        still have few shared points, and those free keypoints are what mapping triangulates.
+        Returns a list of keyframe ids.
+        """
+        weight = {}
+        for pid in self.keyframes[kf_id].point_ids[self.keyframes[kf_id].point_ids >= 0]:
+            for other in self.points[pid].observations:
+                if other != kf_id:
+                    weight[other] = weight.get(other, 0) + 1
+        ranked = sorted(weight, key=lambda k: (weight[k], k), reverse=True)[: n - 1]
+        newest = [k for k in range(len(self.keyframes) - 1, -1, -1)
+                  if k != kf_id and k not in weight]
+        return [kf_id] + ranked + newest[: n - 1 - len(ranked)]
+
+    def local_points(self, kf_ids):
+        """Map points seen in the given keyframes, as arrays for matching a new frame.
 
         Returns
             ids  : (M,) point ids
@@ -106,7 +128,7 @@ class Map:
             desc : (M, 128) descriptors
         """
         ids = np.unique(
-            np.concatenate([kf.point_ids for kf in self.keyframes[-n_keyframes:]])
+            np.concatenate([self.keyframes[k].point_ids for k in kf_ids])
         )
         ids = ids[ids >= 0]
         X = np.array([self.points[p].X for p in ids]).reshape(-1, 3).T

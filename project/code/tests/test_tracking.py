@@ -73,6 +73,25 @@ def test_too_few_inliers():
     assert res["n_matches"] == 60 and res["n_inliers"] < 30
 
 
+
+def test_reference_keyframe_selects_its_area():
+    """Two newer keyframes map another place; with them as the newest, the local map only has
+    their points and tracking fails. With ref_kf = 1 the local map is the frame's area again,
+    as after relocalisation into an old part of the map."""
+    s, m, kp, desc = map_and_frame()
+    rng = np.random.default_rng(5)
+    other_desc = rng.random((100, 128)).astype(np.float32)
+    other_kp = rng.uniform(0, 600, size=(2, 100))
+    for k in range(2, 4):
+        m.add_keyframe(k, np.eye(3), np.array([0.0, 0.0, 50.0]), other_kp, other_desc)
+    for i in range(100):
+        m.add_point(rng.normal(size=3), [(2, i), (3, i)])
+    assert track_frame(m, kp, desc, s.K, n_local_keyframes=2)["reason"] == "too few matches"
+    res = track_frame(m, kp, desc, s.K, ref_kf=1, n_local_keyframes=2)
+    assert res["success"] and res["n_local"] == 300
+    assert rotation_error_deg(res["R"], s.R[2]) < 0.5
+
+
 def test_map_is_not_changed():
     s, m, kp, desc = map_and_frame(outlier_frac=0.3)
     before = ([kf.point_ids.copy() for kf in m.keyframes],

@@ -64,7 +64,9 @@ def triangulate_new_points(m, kf_id, K, n_keyframes=5, thr_px=2.0, min_point_ang
                            ratio=0.8, mutual=True):
     """New map points from the free keypoints of keyframe kf_id (the newest one).
 
-    For each of the previous n_keyframes keyframes, oldest first (widest baseline first):
+    For each of n_keyframes partner keyframes, oldest first (widest baseline first). The partners
+    are the keyframes most covisible with kf_id (Map.covisible_keyframes, filled with the newest),
+    so after a relocalisation they are those of the revisited area, not the last ones in time:
       1. match the free keypoints (point_ids == -1) of both keyframes by descriptor;
       2. keep matches that fit the epipolar geometry of the known poses. With
          x_new = R x_old + t, where R = R_new R_old^T and t = t_new - R t_old,
@@ -80,7 +82,8 @@ def triangulate_new_points(m, kf_id, K, n_keyframes=5, thr_px=2.0, min_point_ang
     new = m.keyframes[kf_id]
     P_new = np.hstack([new.R, new.t[:, None]])
     stats = []
-    for old in m.keyframes[max(0, kf_id - n_keyframes):kf_id]:
+    partners = sorted(m.covisible_keyframes(kf_id, n_keyframes + 1)[1:])
+    for old in (m.keyframes[k] for k in partners):
         free_old = np.flatnonzero(old.point_ids == -1)
         free_new = np.flatnonzero(new.point_ids == -1)
         pairs = match_descriptors(old.desc[free_old], new.desc[free_new], ratio, mutual)

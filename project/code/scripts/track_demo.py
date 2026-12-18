@@ -179,7 +179,8 @@ def main():
     k_show = args.overlay_frame if args.overlay_frame is not None else (ok_frames or [k0 + 1])[-1]
     if k_show in results:
         kp_px, desc = features(k_show)
-        ids, X_local, desc_local = m.local_points(cfg["tracking"]["n_local_keyframes"])
+        local = m.covisible_keyframes(len(m.keyframes) - 1, cfg["tracking"]["n_local_keyframes"])
+        ids, X_local, desc_local = m.local_points(local)
         all_pairs = match_descriptors(desc, desc_local, **cfg["matching"])  # incl. outliers
         plot_overlay(load_gray(frames[k_show][1]), kp_px, all_pairs, ids, X_local,
                      results[k_show], K, out / "overlay.png")

@@ -1,6 +1,6 @@
 """Tracking: the pose of a new frame against the fixed map (camera resectioning with outliers).
 
-Per frame: map points of the last keyframes -> 2D-3D matches by descriptor -> robust pose with
+Per frame: map points of the local keyframes (a reference keyframe and its covisible ones) -> 2D-3D matches by descriptor -> robust pose with
 RANSAC + P3P (OpenCV) -> own LM refinement, re-classifying the matches until the inlier set is
 stable. The map is only read here; mapping (keyframes, new points) uses the returned matches.
 """
@@ -66,12 +66,12 @@ def refine_and_classify(R, t, X, x, mask, f, thr_px=2.0, huber_px=2.0, lm_max_it
     return R, t, mask, err, n_iter
 
 
-def track_frame(m, kp_px, desc, K, n_local_keyframes=5, thr_px=2.0, min_inliers=30,
+def track_frame(m, kp_px, desc, K, ref_kf=None, n_local_keyframes=5, thr_px=2.0, min_inliers=30,
                 ransac_iters=1000, ransac_conf=0.999, huber_px=2.0, lm_max_iter=20, max_rounds=3,
                 ratio=0.8, mutual=True):
     """Pose of a new frame in the map, plus the diagnostics logged per frame.
 
-    Steps: points seen in the last n_local_keyframes -> descriptor matching (ratio test + mutual)
+    Steps: points seen in the local keyframes -> descriptor matching (ratio test + mutual)
     -> pnp_ransac -> refine_and_classify -> success if at least min_inliers inliers remain.
     Parameter defaults match config/default.yaml (sections tracking and matching), so a call is
     track_frame(m, kp_px, desc, K, **cfg["tracking"], **cfg["matching"]).
@@ -81,6 +81,9 @@ def track_frame(m, kp_px, desc, K, n_local_keyframes=5, thr_px=2.0, min_inliers=
         kp_px  : (2, N) keypoints of the frame in pixels
         desc   : (N, 128) their descriptors
         K      : (3, 3) camera matrix
+        ref_kf : reference keyframe id, None = the newest. The local keyframes are ref_kf and
+                 its most covisible ones (Map.covisible_keyframes, n_local_keyframes in all);
+                 after relocalisation the reference is an old keyframe, not the newest.
     Returns dict with
         success, reason : reason is None on success, else "too few matches", "pnp failed"
                           or "too few inliers"
@@ -100,7 +103,9 @@ def track_frame(m, kp_px, desc, K, n_local_keyframes=5, thr_px=2.0, min_inliers=
         res["reason"] = reason
         return res
 
-    ids, X_local, desc_local = m.local_points(n_local_keyframes)
+    if ref_kf is None:
+        ref_kf = len(m.keyframes) - 1
+    ids, X_local, desc_local = m.local_points(m.covisible_keyframes(ref_kf, n_local_keyframes))
     res["n_local"] = len(ids)
     pairs = match_descriptors(desc, desc_local, ratio, mutual)  # rows (keypoint i, local point j)
     res["n_matches"] = len(pairs)

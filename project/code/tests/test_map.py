@@ -81,17 +81,34 @@ def test_remove_point_unlinks_everywhere():
     assert links_consistent(m)
 
 
-def test_local_points_only_from_recent_keyframes():
+def test_local_points_only_from_given_keyframes():
     m = Map()
     kp, desc = np.zeros((2, 4)), np.random.default_rng(2).random((4, 128)).astype(np.float32)
     k = [m.add_keyframe(f, np.eye(3), np.zeros(3), kp, desc) for f in range(3)]
     m.add_point([0.0, 0.0, 1.0], [(k[0], 0)])                      # only the oldest keyframe
     shared = m.add_point([1.0, 0.0, 1.0], [(k[1], 1), (k[2], 1)])  # both recent keyframes
     new = m.add_point([2.0, 0.0, 1.0], [(k[2], 2)])
-    ids, X, d = m.local_points(2)
+    ids, X, d = m.local_points([k[1], k[2]])
     assert sorted(ids) == sorted([shared, new])                     # each once, old one excluded
     assert X.shape == (4, 2) and np.allclose(X[3], 1.0) and d.shape == (2, 128)
     assert np.allclose(X[:3, list(ids).index(new)], [2.0, 0.0, 1.0])
+
+
+
+def test_covisible_keyframes_ranked_by_shared_points_then_newest():
+    m = Map()
+    kp, desc = np.zeros((2, 8)), np.random.default_rng(3).random((8, 128)).astype(np.float32)
+    for f in range(5):
+        m.add_keyframe(f, np.eye(3), np.zeros(3), kp, desc)
+    for i in range(3):                                   # keyframe 3 shares 3 points with 0,
+        m.add_point([i, 0.0, 1.0], [(0, i), (3, i)])
+    m.add_point([3.0, 0.0, 1.0], [(1, 3), (3, 3)])       # 1 with 1, and 1 with 2
+    m.add_point([4.0, 0.0, 1.0], [(2, 4), (3, 4)])
+    assert m.covisible_keyframes(3, 3) == [3, 0, 2]      # most shared first; tie 1/2 -> newer
+    assert m.covisible_keyframes(3, 5) == [3, 0, 2, 1, 4]  # keyframe 4 shares none: fill
+    assert m.covisible_keyframes(4, 3) == [4, 3, 2]      # no points at all: newest ones
+    assert m.covisible_keyframes(1, 3) == [1, 3, 4]      # shared first, then newest
+    assert m.covisible_keyframes(0, 1) == [0]
 
 
 def test_remove_observation_unlinks_both_sides_and_updates_descriptor():
