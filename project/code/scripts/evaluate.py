@@ -10,6 +10,12 @@ them (e.g. metres per COLMAP unit from a tape measure, or on TUM the scale of CO
 Writes metrics.csv, per_frame.csv, per_window.csv, trajectory.png and errors.png to --out.
 ref_frames_missing_in_est counts reference frames we do not have (tracking losses); it only means
 that when --est has every frame, like our SLAM output, not for a subsampled one like COLMAP's.
+
+Segments: after a tracking loss our map.npz holds several segments, each with its own world frame
+and scale, so each gets its own Sim(3) alignment (one alignment over all would be meaningless).
+Segments shorter than evaluation.min_segment_s are listed but not aligned: their scale and drift
+are not well defined. The 'all' row pools the errors of the aligned segments (drift and loop gap
+only exist for a single segment). With one segment, metrics.csv has the single row as before.
 """
 
 import argparse
@@ -28,6 +34,7 @@ from slam.io import load_tum_trajectory
 
 ROOT = Path(__file__).resolve().parents[1]  # the code/ folder, wherever the script is run from
 REF_COLOUR, EST_COLOUR, SECOND_COLOUR = "#3d3d3a", "#2a78d6", "#eb6834"
+SEGMENT_COLOURS = [EST_COLOUR, "#1baf7a"]   # alternate between neighbouring segments
 
 
 def load_trajectory(spec, final=False):
@@ -39,6 +46,15 @@ def load_trajectory(spec, final=False):
     return (d["frames"], d["final_R"], d["final_t"]) if final else (d["frames"], d["R"], d["t"])
 
 
+def load_segments(spec, n):
+    """Segment id per trajectory frame: map.npz's segment array, else all 0 (one segment)."""
+    if not spec.startswith("tum:"):
+        d = np.load(spec)
+        if "segment" in d.files:
+            return d["segment"]
+    return np.zeros(n, dtype=int)
+
+
 def write_csv(path, rows):
     with open(path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -46,15 +62,18 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def plot_trajectory(C_ref, C_aligned, units, title, path):
-    """Both paths seen from above. The reference's 'up' axis is arbitrary (COLMAP picks its own),
-    so look along the direction in which the reference path varies least (its third principal axis)."""
+def plot_trajectory(C_ref, aligned, units, title, path):
+    """Both paths seen from above, each estimate segment aligned on its own. The reference's 'up'
+    axis is arbitrary (COLMAP picks its own), so look along the direction in which the reference
+    path varies least (its third principal axis). aligned: list of (segment id, (3, N) centres)."""
     mean = C_ref.mean(axis=1, keepdims=True)
     U = np.linalg.svd(C_ref - mean)[0][:, :2]
-    ref, est = U.T @ (C_ref - mean), U.T @ (C_aligned - mean)
+    ref = U.T @ (C_ref - mean)
     fig, ax = plt.subplots(figsize=(7, 6))
     ax.plot(*ref, color=REF_COLOUR, lw=1.5, label="reference")
-    ax.plot(*est, color=EST_COLOUR, lw=1.5, label="estimate (Sim(3)-aligned)")
+    for i, (seg, C_aligned) in enumerate(aligned):
+        label = "estimate (Sim(3)-aligned)" if len(aligned) == 1 else f"segment {seg} (own Sim(3))"
+        ax.plot(*(U.T @ (C_aligned - mean)), color=SEGMENT_COLOURS[i % 2], lw=1.5, label=label)
     ax.plot(*ref[:, 0], "o", color=REF_COLOUR, ms=8, label="start")
     ax.set(xlabel=f"[{units}]", ylabel=f"[{units}]", title=title, aspect="equal")
     ax.grid(alpha=0.3)
@@ -63,19 +82,29 @@ def plot_trajectory(C_ref, C_aligned, units, title, path):
     plt.close(fig)
 
 
-def plot_errors(frames, ate_err, drift, w, u, units, title, path):
-    """Errors over the frame index: position errors, RPE translation, RPE rotation, scale ratio."""
+def plot_errors(results, u, units, title, path):
+    """Errors over the frame index: position errors, RPE translation, RPE rotation, scale ratio.
+    results: one dict per aligned segment (frames, a, drift, w); each segment is its own line, and
+    a dotted line marks where a new segment starts."""
     fig, axes = plt.subplots(4, 1, figsize=(10, 10), sharex=True)
-    axes[0].plot(frames, u * ate_err, color=EST_COLOUR, lw=1.5, label="ATE error (best Sim(3) fit)")
-    axes[0].plot(frames, u * drift, color=SECOND_COLOUR, lw=1.5, label="total drift (pinned at start)")
+    axes[3].axhline(1.0, color=REF_COLOUR, lw=1, ls="--")
+    for i, r in enumerate(results):
+        first = i == 0
+        frames, w = r["frames"], r["w"]
+        axes[0].plot(frames, u * r["a"]["errors"], color=EST_COLOUR, lw=1.5,
+                     label="ATE error (best Sim(3) fit)" if first else None)
+        axes[0].plot(frames, u * r["drift"], color=SECOND_COLOUR, lw=1.5,
+                     label="total drift (pinned at start)" if first else None)
+        axes[1].plot(w["frame"], u * w["trans_err"], color=EST_COLOUR, lw=1.5)
+        axes[2].plot(w["frame"], w["rot_err_deg"], color=EST_COLOUR, lw=1.5)
+        axes[3].plot(w["frame"], w["scale_ratio"], color=EST_COLOUR, lw=1.5)
+        if not first:
+            for ax in axes:
+                ax.axvline(frames[0], color=REF_COLOUR, lw=1, ls=":")
     axes[0].set(ylabel=f"position error [{units}]")
     axes[0].legend()
-    axes[1].plot(w["frame"], u * w["trans_err"], color=EST_COLOUR, lw=1.5)
     axes[1].set(ylabel=f"RPE translation [{units}]")
-    axes[2].plot(w["frame"], w["rot_err_deg"], color=EST_COLOUR, lw=1.5)
     axes[2].set(ylabel="RPE rotation [deg]")
-    axes[3].axhline(1.0, color=REF_COLOUR, lw=1, ls="--")
-    axes[3].plot(w["frame"], w["scale_ratio"], color=EST_COLOUR, lw=1.5)
     axes[3].set(ylabel="scale ratio (1 = no drift)", xlabel="frame (RPE: start of the window)")
     for ax in axes:
         ax.grid(alpha=0.3)
@@ -105,49 +134,97 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
 
     f_est, R_est, t_est = load_trajectory(args.est, args.final)
+    seg_est = load_segments(args.est, len(f_est))
     f_ref, R_ref, t_ref = load_trajectory(args.ref)
     ie, ir = match_frames(f_est, f_ref)
     if len(ie) < 3:
         raise SystemExit(f"only {len(ie)} common frames; check that both use the same frame ids")
-    frames = f_est[ie]
-    Re, te, Rr, tr = R_est[ie], t_est[ie], R_ref[ir], t_ref[ir]
-    C_est, C_ref = camera_centres(Re, te), camera_centres(Rr, tr)
-
-    a = ate(C_est, C_ref)
-    delta = round(cfg["fps"] * cfg["rpe_window_s"])
-    w = rpe(frames, Re, te, Rr, tr, delta, a["s"])
-    drift, _ = anchored_drift(frames, Re, te, Rr, tr, round(cfg["fps"] * cfg["drift_scale_window_s"]))
-    ratio = w["scale_ratio"][np.isfinite(w["scale_ratio"])]   # inf if the reference stood still
     # Reference frames inside our time span that we do not have: lost (or skipped) by us.
     in_span = (f_ref >= f_est.min()) & (f_ref <= f_est.max())
+    common = {"units": units, "n_est": len(f_est), "n_ref": len(f_ref),
+              "ref_frames_missing_in_est": int(np.sum(in_span & ~np.isin(f_ref, f_est)))}
 
-    metrics = {
-        "name": name, "units": units,
-        "n_est": len(f_est), "n_ref": len(f_ref), "n_common": len(ie),
-        "ref_frames_missing_in_est": int(np.sum(in_span & ~np.isin(f_ref, f_est))),
-        "sim3_scale": a["s"],
-        "ate_rmse": u * a["rmse"], "ate_median": u * a["median"], "ate_max": u * a["max"],
-        "rpe_window_frames": delta, "n_windows": len(w["frame"]),
-        "rpe_trans_rmse": u * w["trans_rmse"], "rpe_rot_rmse_deg": w["rot_rmse"],
-        "scale_ratio_median": np.median(ratio), "scale_ratio_min": ratio.min(),
-        "scale_ratio_max": ratio.max(),
-        "drift_end": u * drift[-1], "drift_max": u * drift.max(),
-        "loop_gap_est": u * a["s"] * loop_gap(C_est), "loop_gap_ref": u * loop_gap(C_ref),
-        "ref_path_length": u * np.linalg.norm(np.diff(C_ref, axis=1), axis=0).sum(),
-    }
-    write_csv(args.out / "metrics.csv", [metrics])
+    delta = round(cfg["fps"] * cfg["rpe_window_s"])
+    min_frames = cfg["fps"] * cfg["min_segment_s"]
+    rows, results, skipped = [], [], []
+    for seg in np.unique(seg_est[ie]):
+        sel = seg_est[ie] == seg
+        frames = f_est[ie][sel]
+        if frames[-1] - frames[0] < min_frames or sel.sum() < 3:
+            skipped.append(f"segment {seg}: frames {frames[0]}-{frames[-1]}")
+            continue
+        Re, te, Rr, tr = R_est[ie][sel], t_est[ie][sel], R_ref[ir][sel], t_ref[ir][sel]
+        C_est, C_ref = camera_centres(Re, te), camera_centres(Rr, tr)
+        a = ate(C_est, C_ref)
+        w = rpe(frames, Re, te, Rr, tr, delta, a["s"])
+        drift, _ = anchored_drift(frames, Re, te, Rr, tr, round(cfg["fps"] * cfg["drift_scale_window_s"]))
+        ratio = w["scale_ratio"][np.isfinite(w["scale_ratio"])]   # inf if the reference stood still
+        results.append({"segment": int(seg), "frames": frames, "a": a, "w": w, "drift": drift})
+        rows.append({
+            "name": name, "segment": int(seg), "first_frame": frames[0], "last_frame": frames[-1],
+            **common, "n_common": int(sel.sum()), "sim3_scale": a["s"],
+            "ate_rmse": u * a["rmse"], "ate_median": u * a["median"], "ate_max": u * a["max"],
+            "rpe_window_frames": delta, "n_windows": len(w["frame"]),
+            "rpe_trans_rmse": u * w["trans_rmse"], "rpe_rot_rmse_deg": w["rot_rmse"],
+            "scale_ratio_median": np.median(ratio), "scale_ratio_min": ratio.min(),
+            "scale_ratio_max": ratio.max(),
+            "drift_end": u * drift[-1], "drift_max": u * drift.max(),
+            "loop_gap_est": u * a["s"] * loop_gap(C_est), "loop_gap_ref": u * loop_gap(C_ref),
+            "ref_path_length": u * np.linalg.norm(np.diff(C_ref, axis=1), axis=0).sum(),
+        })
+    if not results:
+        raise SystemExit(f"no segment of at least {cfg['min_segment_s']} s to align: {skipped}")
+
+    n_segments = len(np.unique(seg_est))
+    if n_segments == 1:
+        summary = {**rows[0], "segment": "all"}
+    else:
+        # Pooled over the aligned segments; each error is measured after its own segment's Sim(3).
+        e = np.concatenate([r["a"]["errors"] for r in results])
+        rpe_t = np.concatenate([r["w"]["trans_err"] for r in results])
+        rpe_r = np.concatenate([r["w"]["rot_err_deg"] for r in results])
+        ratio = np.concatenate([r["w"]["scale_ratio"] for r in results])
+        ratio = ratio[np.isfinite(ratio)]
+        C_ref_all = camera_centres(R_ref[ir], t_ref[ir])
+        summary = {
+            "name": name, "segment": "all", "first_frame": f_est[ie][0], "last_frame": f_est[ie][-1],
+            **common, "n_common": len(e), "sim3_scale": np.nan,
+            "ate_rmse": u * np.sqrt(np.mean(e ** 2)), "ate_median": u * np.median(e), "ate_max": u * e.max(),
+            "rpe_window_frames": delta, "n_windows": len(rpe_t),
+            "rpe_trans_rmse": u * np.sqrt(np.mean(rpe_t ** 2)), "rpe_rot_rmse_deg": np.sqrt(np.mean(rpe_r ** 2)),
+            "scale_ratio_median": np.median(ratio), "scale_ratio_min": ratio.min(),
+            "scale_ratio_max": ratio.max(), "drift_end": np.nan, "drift_max": np.nan,
+            "loop_gap_est": np.nan, "loop_gap_ref": u * loop_gap(C_ref_all),
+            "ref_path_length": u * np.linalg.norm(np.diff(C_ref_all, axis=1), axis=0).sum(),
+        }
+    summary.update(n_segments=n_segments, n_aligned=len(results))
+    for row in rows:
+        row.update(n_segments=n_segments, n_aligned=len(results))
+    metrics = summary
+    write_csv(args.out / "metrics.csv", [summary] + (rows if n_segments > 1 else []))
     write_csv(args.out / "per_frame.csv",
-              [{"frame": k, "ate_err": u * e, "drift": u * d} for k, e, d in zip(frames, a["errors"], drift)])
+              [{"frame": k, "segment": r["segment"], "ate_err": u * e, "drift": u * d}
+               for r in results for k, e, d in zip(r["frames"], r["a"]["errors"], r["drift"])])
     write_csv(args.out / "per_window.csv",
-              [{"frame": k, "rpe_trans": u * tr_, "rpe_rot_deg": ro, "scale_ratio": sr}
-               for k, tr_, ro, sr in zip(w["frame"], w["trans_err"], w["rot_err_deg"], w["scale_ratio"])])
-    plot_trajectory(C_ref, a["C_aligned"], units, name, args.out / "trajectory.png")
-    plot_errors(frames, a["errors"], drift, w, u, units, name, args.out / "errors.png")
+              [{"frame": k, "segment": r["segment"], "rpe_trans": u * tr_, "rpe_rot_deg": ro, "scale_ratio": sr}
+               for r in results
+               for k, tr_, ro, sr in zip(r["w"]["frame"], r["w"]["trans_err"], r["w"]["rot_err_deg"],
+                                         r["w"]["scale_ratio"])])
+    plot_trajectory(camera_centres(R_ref[ir], t_ref[ir]),
+                    [(r["segment"], r["a"]["C_aligned"]) for r in results], units, name,
+                    args.out / "trajectory.png")
+    plot_errors(results, u, units, name, args.out / "errors.png")
 
     print(f"{name}  [{units}]")
     for key, value in metrics.items():
         if key not in ("name", "units"):
             print(f"  {key:28s} {value:.4f}" if isinstance(value, float) else f"  {key:28s} {value}")
+    if n_segments > 1:
+        for row in rows:
+            print(f"  segment {row['segment']} (frames {row['first_frame']}-{row['last_frame']}): "
+                  f"ATE {row['ate_rmse']:.4f}, scale {row['sim3_scale']:.3f}, drift end {row['drift_end']:.4f}")
+    for line in skipped:
+        print(f"  not aligned (shorter than {cfg['min_segment_s']} s): {line}")
     print(f"-> {args.out}")
 
 
