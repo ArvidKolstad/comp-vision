@@ -8,6 +8,7 @@ cheirality candidates), or too little parallax (small triangulation angles).
 import cv2
 import numpy as np
 
+from slam.features import match_descriptors, normalise_points
 from slam.geometry import estimate_E, pose_from_E, reprojection_error, triangulation_angle
 
 
@@ -75,3 +76,55 @@ def try_initialise(x1, x2, f, thr_px=2.0, min_matches=100, max_h_ratio=0.8, min_
     X = X[:, good]
     X = np.vstack([X[:3] / depth, X[3:]])  # scaling X and t together keeps all projections
     return {"R": R, "t": t / depth, "X": X, "idx": idx[good]}, info
+
+
+# Searching a video for the first good pair (shared by run_slam, init_demo and track_demo).
+
+
+def try_pair(kp_a, desc_a, kp_b, desc_b, K, cfg):
+    """Match two frames and run try_initialise on them; cfg holds the sections init and matching.
+    Returns (result or None, info, pairs) with pairs (M, 2) the descriptor matches."""
+    pairs = match_descriptors(desc_a, desc_b, **cfg["matching"])
+    x1, x2 = normalise_points(kp_a[:, pairs[:, 0]], K), normalise_points(kp_b[:, pairs[:, 1]], K)
+    result, info = try_initialise(x1, x2, K[0, 0], **cfg["init"])
+    return result, info, pairs
+
+
+class InitSearch:
+    """Causal search for an initial pair with a sliding reference frame.
+
+    Frame ref is kept as the first frame of the pair while later frames k are tried as its
+    partner (more parallax as the camera moves). If no pair is accepted within `window` frames
+    of ref, ref moves to the current frame: a reference on a white wall or a blurred frame would
+    otherwise block the search for good. run_slam uses it for the first init (window --max-frames)
+    and after a tracking loss (run.reinit_window); init_demo and track_demo through find_initial_pair.
+    """
+
+    def __init__(self, ref, window, K, cfg, features):
+        """features(k) -> (kp_px, desc) of frame k (e.g. a cached load_or_detect)."""
+        self.ref, self.window, self.K, self.cfg, self.features = ref, window, K, cfg, features
+
+    def step(self, k):
+        """Try the pair (ref, k). Returns (pair, row): pair = (result, ref, k, kp_ref, kp_k, pairs)
+        if accepted, else None; row = {ref, frame, **info} for the log."""
+        kp_a, desc_a = self.features(self.ref)
+        kp_b, desc_b = self.features(k)
+        result, info, pairs = try_pair(kp_a, desc_a, kp_b, desc_b, self.K, self.cfg)
+        row = {"ref": self.ref, "frame": k, **info}
+        if result is not None:
+            return (result, self.ref, k, kp_a, kp_b, pairs), row
+        if k - self.ref >= self.window:
+            self.ref = k  # this reference found no partner: try a newer one
+        return None, row
+
+
+def find_initial_pair(features, K, cfg, start, end, window):
+    """Run InitSearch from frame start over frames start+1 .. end-1 until a pair is accepted.
+    Returns (pair or None, log): pair as InitSearch.step, log one row per tried pair."""
+    search, log = InitSearch(start, window, K, cfg, features), []
+    for k in range(start + 1, end):
+        pair, row = search.step(k)
+        log.append(row)
+        if pair is not None:
+            return pair, log
+    return None, log

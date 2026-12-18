@@ -19,10 +19,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import yaml
 
-from init_demo import find_initial_pair  # scripts/ is on sys.path when this file is run
 from slam.evaluation import relative_pose, rotation_error_deg
 from slam.features import load_or_detect, match_descriptors
 from slam.geometry import pflat
+from slam.initialisation import find_initial_pair
 from slam.io import (
     associate,
     load_calibration,
@@ -129,10 +129,11 @@ def main():
     def features(k):
         return load_or_detect(cache, k, load_gray(frames[k][1]), cfg["features"])
 
-    k0, init, kp_a, kp_b, pairs, _ = find_initial_pair(frames, K, cfg, cache, start, args.max_frames)
-    if init is None:
-        print(f"No initial pair within {args.max_frames} frames; run init_demo.py to see why.")
+    pair, _ = find_initial_pair(features, K, cfg, start, len(frames), args.max_frames)
+    if pair is None:
+        print(f"No initial pair found from frame {start}; run init_demo.py to see why.")
         return
+    init, start, k0, kp_a, kp_b, pairs = pair   # start = the reference that was accepted
     m = map_from_initialisation(init, start, k0, kp_a, features(start)[1], kp_b, features(k0)[1], pairs)
     print(f"Initial pair {start}-{k0}: {len(m.points)} map points")
 

@@ -3,6 +3,9 @@ then per frame track -> keyframe decision -> mapping, and compare with the groun
 
     uv run python scripts/run_slam.py --seq tum_fr3_structure_texture_far
 
+The run starts with a search for the first init pair: frame --start is the reference, and it moves
+forward after --max-frames frames without an accepted pair (e.g. a video that starts at a white wall).
+Frames before the first pair are logged as 'search' (not tracked).
 Tracking loss (step 8), per frame:
   track     tracked against the local map of the reference keyframe;
   reloc     tracking failed, but relocalisation against all keyframes of the current map found
@@ -35,11 +38,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import yaml
 
-from init_demo import find_initial_pair  # scripts/ is on sys.path when this file is run
 from slam.bundle_adjustment import local_ba
 from slam.evaluation import relative_motion, relative_pose, rotation_error_deg
-from slam.features import load_or_detect, match_descriptors, normalise_points
-from slam.initialisation import try_initialise
+from slam.features import load_or_detect
+from slam.initialisation import InitSearch
 from slam.io import find_calibration, load_calibration, load_gray, load_groundtruth_index, load_sequence
 from slam.map import Map, map_from_initialisation
 from slam.mapping import insert_keyframe, need_keyframe
@@ -138,8 +140,10 @@ def main():
     parser.add_argument("--calib", help="default: data/<seq>/calib.yaml, else the TUM camera")
     parser.add_argument("--config", default="config/default.yaml")
     parser.add_argument("--start", type=int, help="reference frame (default: first with ground truth)")
-    parser.add_argument("--max-frames", type=int, default=150, help="init search window")
-    parser.add_argument("--max-frames-run", type=int, help="stop after this many frames (default: all)")
+    parser.add_argument("--max-frames", type=int, default=150,
+                        help="first init: frames tried per reference frame before it moves forward")
+    parser.add_argument("--max-frames-run", type=int, help="stop after this many frames after --start "
+                        "(default: all)")
     parser.add_argument("--ba", choices=["off", "local", "local+global"], help="override ba.mode (E3)")
     parser.add_argument("--out", type=Path, help="output folder (default: results/run_slam/<seq>)")
     args = parser.parse_args()
@@ -178,15 +182,6 @@ def main():
         s = 1.0 if gt is None else np.linalg.norm(gt[1]) / np.linalg.norm(init["t"])
         return Segment(m, r, s, ref_kf=len(m.keyframes) - 1, last_kf_frame=k)
 
-    def try_pair(r, k):
-        """The init test on frames (r, k), as find_initial_pair does for each candidate frame."""
-        kp_a, desc_a = features(r)
-        kp_b, desc_b = features(k)
-        pairs = match_descriptors(desc_a, desc_b, **cfg["matching"])
-        x1, x2 = normalise_points(kp_a[:, pairs[:, 0]], K), normalise_points(kp_b[:, pairs[:, 1]], K)
-        init, _ = try_initialise(x1, x2, K[0, 0], **cfg["init"])
-        return None if init is None else (init, r, k, kp_a, kp_b, pairs)
-
     def after_tracked(seg, k, res, kp_px, desc, row):
         """A frame with a pose: keyframe decision, mapping + local BA, trajectory, error vs. GT."""
         m = seg.m
@@ -220,25 +215,24 @@ def main():
             row["rot_err_deg"] = rotation_error_deg(res["R"], R_gt)
             row["pos_err_cm"] = np.linalg.norm(seg.s * (-res["R"].T @ res["t"]) + R_gt.T @ t_gt) * 100
 
-    k0, init, kp_a, kp_b, pairs, _ = find_initial_pair(frames, K, cfg, cache, start, args.max_frames)
-    if init is None:
-        print(f"No initial pair within {args.max_frames} frames; run init_demo.py to see why.")
-        return
-    segments = [start_segment(init, start, k0, kp_a, kp_b, pairs)]
-    print(f"Initial pair {start}-{k0}: {len(segments[0].m.points)} map points")
-
-    end = len(frames) if args.max_frames_run is None else min(len(frames), k0 + 1 + args.max_frames_run)
-    log = []
+    end = len(frames) if args.max_frames_run is None else min(len(frames), start + 1 + args.max_frames_run)
+    segments, log = [], []
     lost = 0            # failed frames in a row
-    search_ref = None   # reference frame of the re-init search; None while not searching
-    for k in range(k0 + 1, end):
-        seg = segments[-1]
+    # The first init is a search like the re-init after a loss (InitSearch, shared with init_demo):
+    # the reference frame waits up to --max-frames frames for a partner and then moves forward, so
+    # a video that starts at a white wall waits for texture instead of failing. Later searches
+    # move on after run.reinit_window.
+    search = InitSearch(start, args.max_frames, K, cfg, features)   # None while tracking
+    no_map = {"success": False, "reason": "no map yet", "n_local": 0, "n_matches": 0, "n_inliers": 0,
+              "inlier_ratio": 0.0, "err_px_before": np.nan, "err_px_after": np.nan, "lm_iter": 0}
+    for k in range(start + 1, end):
+        seg = segments[-1] if segments else None
         kp_px, desc = features(k)
-        res = None
-        if search_ref is None:
+        res = no_map if seg is None else None
+        if seg is not None and search is None:
             res = track_frame(seg.m, kp_px, desc, K, ref_kf=seg.ref_kf, **cfg["tracking"], **cfg["matching"])
         reloc, reloc_ms = None, np.nan
-        if res is None or not res["success"]:
+        if seg is not None and (res is None or not res["success"]):
             tic = time.perf_counter()
             reloc = relocalise(seg.m, kp_px, desc, K, **cfg["reloc"], tracking=cfg["tracking"],
                                **cfg["matching"])
@@ -261,28 +255,27 @@ def main():
                 # over as after a new keyframe, so the uncertain first frames add no keyframes.
                 row["state"] = "reloc"
                 seg.ref_kf, seg.n_ref, seg.last_kf_frame = res["ref_kf"], None, k
-            lost, search_ref = 0, None
+            lost, search = 0, None
             after_tracked(seg, k, res, kp_px, desc, row)
         else:
             lost += 1
             row["state"] = "lost"
-            if search_ref is None and lost >= rc["max_lost"]:
-                search_ref = k
+            if search is None and lost >= rc["max_lost"]:
+                search = InitSearch(k, rc["reinit_window"], K, cfg, features)
                 print(f"Lost: {lost} failed frames in a row; searching for a new init pair from frame {k}")
-            elif search_ref is not None:
+            elif search is not None:
                 row["state"] = "search"
-                pair = try_pair(search_ref, k)
+                pair, _ = search.step(k)
                 if pair is not None:
                     segments.append(start_segment(*pair))
                     row.update(state="init", segment=len(segments) - 1)
-                    print(f"New segment {len(segments) - 1}: init pair {search_ref}-{k}, "
+                    print(f"Segment {len(segments) - 1}: init pair {pair[1]}-{k}, "
                           f"{len(segments[-1].m.points)} map points")
-                    lost, search_ref = 0, None
-                elif k - search_ref >= rc["reinit_window"]:
-                    search_ref = k   # this reference found no partner: try a newer one
+                    lost, search = 0, None
 
-        seg = segments[-1]
-        row["map_size"], row["n_keyframes"] = len(seg.m.points), len(seg.m.keyframes)
+        seg = segments[-1] if segments else None
+        row["map_size"] = len(seg.m.points) if seg else 0
+        row["n_keyframes"] = len(seg.m.keyframes) if seg else 0
         log.append(row)
         note = f"KF +{row['n_new_points']}" if row["is_keyframe"] else res["reason"] or ""
         if not np.isnan(row["ba_ms"]):
@@ -293,6 +286,9 @@ def main():
               f"inliers, map {row['map_size']:5d}, rot {row['rot_err_deg']:6.2f} deg, "
               f"pos {row['pos_err_cm']:6.1f} cm  {note}")
 
+    if not segments:
+        print(f"No initial pair found in frames {start}-{end - 1}; run init_demo.py to see why.")
+        return
     with open(out / "log.csv", "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(log[0]))
         writer.writeheader()

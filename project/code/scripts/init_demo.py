@@ -1,8 +1,10 @@
-"""Two-view initialisation on a TUM sequence: find the first good frame pair, compare it with
-the ground truth, and plot it.
+"""Two-view initialisation on a sequence: find the first good frame pair, compare it with the
+ground truth (if there is one), and plot it.
 
     uv run python scripts/init_demo.py --seq tum_fr3_structure_texture_far
 
+The search is the one run_slam uses (slam.initialisation.InitSearch): frame --start is the
+reference, and it moves forward after --max-frames frames without an accepted pair.
 Writes results/init_demo/<seq>/: log.csv (every tried pair), matches.png, map_3d.png.
 """
 
@@ -18,8 +20,8 @@ import numpy as np
 import yaml
 
 from slam.evaluation import direction_error_deg, relative_pose, rotation_error_deg
-from slam.features import load_or_detect, match_descriptors, normalise_points
-from slam.initialisation import try_initialise
+from slam.features import load_or_detect
+from slam.initialisation import find_initial_pair
 from slam.io import (
     find_calibration,
     load_calibration,
@@ -31,26 +33,6 @@ from slam.io import (
 ROOT = (
     Path(__file__).resolve().parents[1]
 )  # the code/ folder, wherever the script is run from
-
-
-def find_initial_pair(frames, K, cfg, cache_dir, start, max_frames):
-    """Causal search: keep frame `start` as reference and try each later frame until one is accepted."""
-    kp_a, desc_a = load_or_detect(
-        cache_dir, start, load_gray(frames[start][1]), cfg["features"]
-    )
-    log = []
-    for k in range(start + 1, min(start + max_frames, len(frames))):
-        kp_b, desc_b = load_or_detect(
-            cache_dir, k, load_gray(frames[k][1]), cfg["features"]
-        )
-        pairs = match_descriptors(desc_a, desc_b, **cfg["matching"])
-        x1 = normalise_points(kp_a[:, pairs[:, 0]], K)
-        x2 = normalise_points(kp_b[:, pairs[:, 1]], K)
-        result, info = try_initialise(x1, x2, K[0, 0], **cfg["init"])
-        log.append({"frame": k, **info})
-        if result is not None:
-            return k, result, kp_a, kp_b, pairs, log
-    return None, None, None, None, None, log
 
 
 def plot_matches(img_a, img_b, kp_a, kp_b, pairs, idx_map, path, n_show=150):
@@ -114,8 +96,10 @@ def main():
         "--start", type=int, help="reference frame (default: first with ground truth)"
     )
     parser.add_argument(
-        "--max-frames", type=int, default=150, help="give up after this many frames"
+        "--max-frames", type=int, default=150,
+        help="frames tried per reference frame before it moves forward (as run_slam)",
     )
+    parser.add_argument("--end", type=int, help="last frame to try (default: end of the video)")
     args = parser.parse_args()
 
     seq_dir = ROOT / "data" / args.seq
@@ -127,9 +111,11 @@ def main():
     out = ROOT / "results" / "init_demo" / args.seq
     out.mkdir(parents=True, exist_ok=True)
 
-    k, result, kp_a, kp_b, pairs, log = find_initial_pair(
-        frames, K, cfg, seq_dir / "cache", start, args.max_frames
-    )
+    def features(k):
+        return load_or_detect(seq_dir / "cache", k, load_gray(frames[k][1]), cfg["features"])
+
+    end = len(frames) if args.end is None else min(len(frames), args.end + 1)
+    pair, log = find_initial_pair(features, K, cfg, start, end, args.max_frames)
 
     with open(out / "log.csv", "w", newline="") as f:
         fields = list(
@@ -139,13 +125,12 @@ def main():
         writer.writeheader()
         writer.writerows(log)
     for row in log:
-        print(f"{start:4d} - {row['frame']:4d}: {row['reason'] or 'ACCEPTED'}")
-    if result is None:
-        print(
-            f"No pair accepted within {args.max_frames} frames; see {out / 'log.csv'}"
-        )
+        print(f"{row['ref']:4d} - {row['frame']:4d}: {row['reason'] or 'ACCEPTED'}")
+    if pair is None:
+        print(f"No pair accepted in frames {start}-{end - 1}; see {out / 'log.csv'}")
         return
 
+    result, start, k, kp_a, kp_b, pairs = pair   # start = the reference that was accepted
     R, t, X = result["R"], result["t"], result["X"]
     print(
         f"\nPair {start}-{k} ({frames[k][0] - frames[start][0]:.2f} s apart): "
