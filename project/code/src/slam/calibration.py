@@ -40,21 +40,29 @@ def sharpness(gray):
     return cv2.Laplacian(gray, cv2.CV_64F).var()
 
 
-def calibrate(corners, image_size, cols, rows, square, max_err_factor=2.0):
+def calibrate(corners, image_size, cols, rows, square, max_err_factor=2.0, simple_dist=True):
     """K and distortion from detected corners of several views, in two passes:
 
         1. calibrate on all views,
         2. drop views whose RMS reprojection error is above max_err_factor * the median view
            (blurred or badly detected), and calibrate again on the rest.
 
+    Distortion model (Brown-Conrady, as OpenCV), r^2 = x^2 + y^2 in normalised coordinates:
+        x_d = x (1 + k1 r^2 + k2 r^4 + k3 r^6) + 2 p1 x y + p2 (r^2 + 2 x^2)   (y alike)
+    simple_dist=True estimates only k1, k2 (k3 = p1 = p2 = 0). On the phone video the full model
+    lowered the RMS by 0.002 px but made the edge correction lopsided (17 vs 31 px) and moved the
+    principal point: the extra terms fit noise where the board was rarely seen (overfitting).
+
     corners : list of (cols * rows, 2) pixel arrays, image_size : (width, height).
     Returns a dict with K, dist (5,), rms (overall, pixels), per_view (pixels) and kept (bool mask).
     """
     obj = board_points(cols, rows, square)
+    flags = cv2.CALIB_FIX_K3 | cv2.CALIB_ZERO_TANGENT_DIST if simple_dist else 0
 
     def run(views):
         rms, K, dist, _, _, _, _, per_view = cv2.calibrateCameraExtended(
-            [obj] * len(views), [c.astype(np.float32) for c in views], image_size, None, None)
+            [obj] * len(views), [c.astype(np.float32) for c in views], image_size, None, None,
+            flags=flags)
         return rms, K, dist.ravel(), per_view.ravel()
 
     _, _, _, per_view = run(corners)
