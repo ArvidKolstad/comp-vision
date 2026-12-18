@@ -1,61 +1,65 @@
 # All thresholds and parameters of the pipeline. Pixel thresholds are converted to
 # normalised units inside the functions (thr / f).
 
-init:                         # two-view initialisation (src/slam/initialisation.py)
-  min_matches: 100            # matches needed before trying a pair
-  thr_px: 2.0                 # inlier threshold for E (Sampson) and reprojection, pixels
-  max_h_ratio: 0.8            # reject if H explains this fraction of E's inliers (plane / rotation)
-  min_front_ratio: 0.9        # reject if fewer E inliers are in front of both cameras
-  min_median_angle_deg: 1.0   # reject if the median triangulation angle is smaller
-  min_point_angle_deg: 0.5    # keep only points with at least this triangulation angle
-  min_points: 50              # good points needed to accept the pair
+init: # two-view initialisation (src/slam/initialisation.py)
+  min_matches: 100 # matches needed before trying a pair
+  thr_px: 2.0 # inlier threshold for E (Sampson) and reprojection, pixels
+  max_h_ratio: 0.8 # reject if H explains this fraction of E's inliers (plane / rotation)
+  min_front_ratio: 0.9 # reject if fewer E inliers are in front of both cameras
+  min_median_angle_deg: 1.0 # reject if the median triangulation angle is smaller
+  min_point_angle_deg: 0.5 # keep only points with at least this triangulation angle
+  min_points: 50 # good points needed to accept the pair
 
-features:                     # SIFT detection (src/slam/features.py, detect_sift)
-  n_features: 2000            # strongest keypoints kept per frame (raise for 1080p)
-  contrast_threshold: 0.04    # OpenCV default; lower finds more (weaker) points on plain surfaces
-  rootsift: true              # RootSIFT descriptors (Arandjelovic & Zisserman 2012)
+features: # SIFT detection (src/slam/features.py, detect_sift)
+  n_features: 2000 # strongest keypoints kept per frame (raise for 1080p)
+  contrast_threshold: 0.04 # OpenCV default; lower finds more (weaker) points on plain surfaces
+  rootsift: true # RootSIFT descriptors (Arandjelovic & Zisserman 2012)
 
-matching:                     # descriptor matching (match_descriptors)
-  ratio: 0.8                  # Lowe's ratio test, d1 < ratio * d2
-  mutual: true                # keep only matches that agree in both directions
+matching: # descriptor matching (match_descriptors)
+  ratio: 0.8 # Lowe's ratio test, d1 < ratio * d2
+  mutual: true # keep only matches that agree in both directions
 
-tracking:                     # per-frame pose (src/slam/tracking.py, bundle_adjustment.refine_pose)
-  n_local_keyframes: 5        # match against map points seen in the last n keyframes
-  thr_px: 2.0                 # inlier threshold on the reprojection error, pixels (scale up for 1080p)
-  min_inliers: 30             # fewer inliers = tracking lost (ORB-SLAM value)
-  ransac_iters: 1000          # cap on RANSAC samples; OpenCV stops earlier once the inlier ratio allows
-  ransac_conf: 0.999          # wanted probability of drawing at least one outlier-free sample
-  max_rounds: 3               # LM refine -> re-classify rounds, stops earlier when the inliers are stable
-  huber_px: 2.0               # Huber threshold of the robust pose refinement, pixels
-  lm_max_iter: 20             # Levenberg-Marquardt iterations for one pose
+tracking: # per-frame pose (src/slam/tracking.py, bundle_adjustment.refine_pose)
+  n_local_keyframes: 5 # match against map points seen in the last n keyframes
+  thr_px: 2.0 # inlier threshold on the reprojection error, pixels (scale up for 1080p)
+  min_inliers: 30 # fewer inliers = tracking lost (ORB-SLAM value)
+  ransac_iters: 1000 # cap on RANSAC samples; OpenCV stops earlier once the inlier ratio allows
+  ransac_conf: 0.999 # wanted probability of drawing at least one outlier-free sample
+  max_rounds: 3 # LM refine -> re-classify rounds, stops earlier when the inliers are stable
+  huber_px: 2.0 # Huber threshold of the robust pose refinement, pixels
+  lm_max_iter: 20 # Levenberg-Marquardt iterations for one pose
 
-mapping:                      # keyframes and new map points (src/slam/mapping.py)
-  tau: 0.9                    # new keyframe when inliers < tau * inliers of the first frame after the last keyframe
-  min_frames_between: 5       # at most one keyframe per this many frames
-  n_keyframes: 5              # earlier keyframes to triangulate the new one against (oldest first)
-  thr_px: 2.0                 # Sampson (epipolar) and reprojection threshold, pixels
-  min_point_angle_deg: 1.0    # minimum triangulation angle for a new point (init keeps 0.5)
+reloc: # relocalisation after a failed frame (src/slam/relocalisation.py)
+  n_candidates: 3 # best-ranked keyframes that are verified with PnP + LM
+  min_inliers: 50 # stricter than tracking: a false relocalisation corrupts the map (ORB-SLAM value)
 
-ba:                           # bundle adjustment (src/slam/bundle_adjustment.py, local_ba)
-  mode: local                 # off / local / local+global (E3); global = all keyframes once at the end
-  n_window: 10                # keyframes refined after each new keyframe (others seeing their points stay fixed)
-  huber_px: 2.0               # Huber threshold, pixels
-  outlier_px: 2.0             # observations above this after the first stage are removed
-  gross_factor: 10.0          # observations above gross_factor * outlier_px are dropped before BA
-  iters: [5, 10]              # LM iterations before and after the outlier removal
-  global_iters: [10, 20]      # the same for the global BA at the end
+mapping: # keyframes and new map points (src/slam/mapping.py)
+  tau: 0.9 # new keyframe when inliers < tau * inliers of the first frame after the last keyframe
+  min_frames_between: 5 # at most one keyframe per this many frames
+  n_keyframes: 5 # earlier keyframes to triangulate the new one against (oldest first)
+  thr_px: 2.0 # Sampson (epipolar) and reprojection threshold, pixels
+  min_point_angle_deg: 1.0 # minimum triangulation angle for a new point (init keeps 0.5)
 
-run:                          # main loop (scripts/run_slam.py)
-  max_lost: 10                # stop after this many failed frames in a row (re-initialisation = step 8)
+ba: # bundle adjustment (src/slam/bundle_adjustment.py, local_ba)
+  mode: local # off / local / local+global (E3); global = all keyframes once at the end
+  n_window: 10 # keyframes refined after each new keyframe (others seeing their points stay fixed)
+  huber_px: 2.0 # Huber threshold, pixels
+  outlier_px: 2.0 # observations above this after the first stage are removed
+  gross_factor: 10.0 # observations above gross_factor * outlier_px are dropped before BA
+  iters: [5, 10] # LM iterations before and after the outlier removal
+  global_iters: [10, 20] # the same for the global BA at the end
 
-evaluation:                   # comparing a trajectory with a reference (src/slam/evaluation.py)
-  fps: 30                     # frame rate of the video, turns seconds into frame steps
-  rpe_window_s: 1.0           # RPE and scale ratio over windows of this length (proposal: per second)
-  drift_scale_window_s: 3.0   # total-drift curve: scale from the first seconds only (1 s gave a 5 % scale error)
+run: # main loop (scripts/run_slam.py)
+  max_lost: 10 # stop after this many failed frames in a row (re-initialisation = step 8)
 
-colmap:                       # reference reconstruction (scripts/run_colmap_reference.py)
-  frame_step: 3               # use every n-th frame (CLAUDE.md: every 3rd-5th)
-  matching: sequential        # video: match each image with its neighbours (exhaustive = all pairs)
-  overlap: 10                 # sequential: neighbours matched per image (+ 2, 4, 8, ... steps ahead)
-  device: auto                # auto / cpu / cuda (cuda needs the pycolmap-cuda12 build, backlog R3)
-  seed: 0                     # COLMAP's RANSAC and mapping randomness
+evaluation: # comparing a trajectory with a reference (src/slam/evaluation.py)
+  fps: 30 # frame rate of the video, turns seconds into frame steps
+  rpe_window_s: 1.0 # RPE and scale ratio over windows of this length (proposal: per second)
+  drift_scale_window_s: 3.0 # total-drift curve: scale from the first seconds only (1 s gave a 5 % scale error)
+
+colmap: # reference reconstruction (scripts/run_colmap_reference.py)
+  frame_step: 3 # use every n-th frame (CLAUDE.md: every 3rd-5th)
+  matching: sequential # video: match each image with its neighbours (exhaustive = all pairs)
+  overlap: 10 # sequential: neighbours matched per image (+ 2, 4, 8, ... steps ahead)
+  device: auto # auto / cpu / cuda (cuda needs the pycolmap-cuda12 build, backlog R3)
+  seed: 0 # COLMAP's RANSAC and mapping randomness
