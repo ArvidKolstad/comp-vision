@@ -139,38 +139,58 @@ def plot_diagnostics(log, min_inliers, path):
     plt.close(fig)
 
 
-def plot_trajectory(C_est, C_gt, C_kf, s, path):
-    """Top view (x, z of camera `start`) of the camera centres, estimate scaled by s."""
+def ba_note(ba_mode):
+    """How the final keyframe poses relate to the tracked ones, for plot labels."""
+    return "as tracked, BA off" if ba_mode == "off" else f"after {ba_mode} BA"
+
+
+def plot_trajectory(C_est, C_gt, C_kf, s, ba_mode, path):
+    """Top view (x, z of camera `start`) of the camera centres in metres (scaled by s, from
+    the init pair's ground-truth baseline). The line is the online trajectory (poses as
+    tracked); the keyframe markers are the keyframes' final poses, which BA may have moved
+    off that line."""
     fig, ax = plt.subplots(figsize=(8, 8))
     ax.plot(C_gt[:, 0], C_gt[:, 2], "k-", lw=1, label="ground truth")
-    ax.plot(s * C_est[:, 0], s * C_est[:, 2], "r-", lw=1, label="estimate (scaled)")
-    ax.plot(s * C_kf[:, 0], s * C_kf[:, 2], "g^", ms=4, label="keyframes")
+    ax.plot(s * C_est[:, 0], s * C_est[:, 2], "r-", lw=1, label="estimate, as tracked")
+    ax.plot(
+        s * C_kf[:, 0],
+        s * C_kf[:, 2],
+        "g^",
+        ms=4,
+        label=f"keyframes, final ({ba_note(ba_mode)})",
+    )
     ax.plot(*C_gt[0, [0, 2]], "ko", ms=6)
     ax.set(
         xlabel="x [m]",
         ylabel="z [m]",
         aspect="equal",
-        title="Camera centres, frame of the first keyframe (dot = start)",
+        title="Camera centres; origin = init's first frame, dot = first tracked frame",
     )
     ax.legend()
     fig.savefig(path, dpi=120, bbox_inches="tight")
     plt.close(fig)
 
 
-def plot_map(X, C_kf, s, path):
-    """Final map points and keyframe centres, scaled by s, in 3D and from above."""
+def plot_map(X, C_kf, s, unit, ba_mode, path):
+    """Final map points and keyframe centres (after BA, if on), scaled by s, in 3D and from
+    above. unit: "m" with a ground-truth scale, else "map units" (s = 1)."""
     X, C_kf = s * X, s * C_kf
     fig = plt.figure(figsize=(14, 6))
     ax3 = fig.add_subplot(1, 2, 1, projection="3d")
     ax3.scatter(*X, c=X[2], s=1, cmap="viridis")
     ax3.plot(*C_kf.T, "r^-", ms=3, lw=0.8)
     ax3.set(
-        xlabel="x", ylabel="y", zlabel="z", title=f"{X.shape[1]} map points + keyframes"
+        xlabel="x",
+        ylabel="y",
+        zlabel="z",
+        title=f"{X.shape[1]} map points + keyframes, final ({ba_note(ba_mode)})",
     )
     ax2 = fig.add_subplot(1, 2, 2)
     ax2.scatter(X[0], X[2], c=X[2], s=1, cmap="viridis")
     ax2.plot(C_kf[:, 0], C_kf[:, 2], "r^-", ms=3, lw=0.8)
-    ax2.set(xlabel="x [m]", ylabel="z [m]", title="top view", aspect="equal")
+    ax2.set(
+        xlabel=f"x [{unit}]", ylabel=f"z [{unit}]", title="top view", aspect="equal"
+    )
     fig.savefig(path, dpi=120, bbox_inches="tight")
     plt.close(fig)
 
@@ -581,8 +601,11 @@ def save_plots(run, min_inliers, out):
         if with_gt:
             C_est = np.array([-R.T @ t for R, t, _ in with_gt])
             C_gt = np.array([-R_g.T @ t_g for _, _, (R_g, t_g) in with_gt])
-            plot_trajectory(C_est, C_gt, C_kf, s, out / f"trajectory{suffix}.png")
-        plot_map(X, C_kf, s, out / f"map_3d{suffix}.png")
+            path = out / f"trajectory{suffix}.png"
+            plot_trajectory(C_est, C_gt, C_kf, s, run.ba_mode, path)
+        # Without ground truth s = 1: the map keeps its own (arbitrary) unit.
+        unit = "m" if with_gt else "map units"
+        plot_map(X, C_kf, s, unit, run.ba_mode, out / f"map_3d{suffix}.png")
 
 
 def main():
