@@ -1,0 +1,119 @@
+# Indoor monocular SLAM (EEN020 project)
+
+Offline, causal monocular SLAM on a phone video: SIFT features, two-view initialisation, PnP
+tracking with own Levenberg–Marquardt refinement, keyframe mapping, local bundle adjustment
+(own LM with a Schur complement), relocalisation and re-initialisation after a tracking loss.
+Evaluated against a COLMAP reconstruction of the same frames, overall and per area type (white
+wall, doorway, repetitive pattern, ...). Project plan and conventions: `CLAUDE.md`.
+
+## Install
+
+```bash
+uv sync                  # Python 3.13, dependencies from pyproject.toml / uv.lock
+uv run pytest -q         # synthetic-scene tests, a few seconds
+```
+
+`pycolmap-cuda12` runs COLMAP on the GPU when CUDA is available (`colmap.device: auto`).
+
+## Data layout
+
+```
+data/calib/iphone16.yaml       K + distortion of the phone (scripts/calibrate.py)
+data/calib/tum_fr3.yaml        TUM camera (fallback when a sequence has no calib.yaml)
+data/<seq>/<seq>.mov           the video (git-ignored)
+data/<seq>/frames/, frames.txt undistorted frames + list   (scripts/extract_frames.py)
+data/<seq>/calib.yaml          K of the undistorted frames (written with the frames)
+data/<seq>/segments.yaml       area labels as frame ranges (by hand)
+data/<seq>/cache/              SIFT features per parameter set (automatic)
+```
+
+TUM RGB-D sequences (`rgb.txt` + `groundtruth.txt`) can be put in `data/<seq>/` as they are.
+
+## Running a recorded video, step by step
+
+Every setting is in `config/default.yaml`; command-line options only override it.
+
+```bash
+# 1. Calibration (once per camera setting): board image, film it, calibrate
+uv run python scripts/calibrate.py --make-board board.png
+uv run python scripts/calibrate.py --video data/calib/checkerboard.mov --square-mm <measured>
+#    -> data/calib/iphone16.yaml; check RMS < 0.5 px and the .coverage.png / .preview.jpg next to it
+
+# 2. Video -> undistorted frames, frames.txt, calib.yaml
+uv run python scripts/extract_frames.py --video data/kitchen/kitchen.mov --seq kitchen
+
+# 3. Area labels by hand: write data/kitchen/segments.yaml, e.g.
+#       white_wall: [[340, 520]]
+#       doorway:    [[1200, 1290], [2650, 2730]]
+#    and check the borders with the viewer
+uv run python scripts/view_segments.py --seq kitchen
+
+# 4. SLAM                                                 -> results/run_slam/kitchen/ (or --out)
+uv run python scripts/run_slam.py --seq kitchen --out results/kitchen/ba_local
+
+# 5. COLMAP reference (independent of step 4)             -> results/colmap/kitchen/
+uv run python scripts/run_colmap_reference.py --seq kitchen
+
+# 6. Trajectory metrics: ATE, RPE, scale ratio, drift, loop gap, per segment
+uv run python scripts/evaluate.py --est results/kitchen/ba_local/map.npz --final \
+    --ref results/colmap/kitchen/trajectory.npz --out results/kitchen/ba_local/vs_colmap
+
+# 7. Failure analysis per area: point-cloud accuracy, per-area table, theory link
+uv run python scripts/analyse_run.py --run results/kitchen/ba_local \
+    --ref results/colmap/kitchen --seq kitchen --final
+```
+
+If step 4 finds no initial pair, `scripts/init_demo.py --seq kitchen` shows every tried pair and
+why it was rejected.
+
+### What each step writes
+
+| Script | Output | Read by |
+|---|---|---|
+| `calibrate.py` | `data/calib/iphone16.yaml` | `extract_frames.py` |
+| `extract_frames.py` | `data/<seq>/frames/`, `frames.txt`, `calib.yaml` | everything below |
+| `run_slam.py` | `log.csv` (one row per frame), `map.npz` (trajectories, keyframes, points), `diagnostics.png`, `trajectory*.png` (TUM only), `map_3d*.png` | `evaluate.py`, `analyse_run.py`, `plot_e3.py` |
+| `run_colmap_reference.py` | `trajectory.npz`, `points.npz`, `sparse/`, `summary.yaml` | `evaluate.py`, `analyse_run.py` |
+| `evaluate.py` | `metrics.csv`, `per_frame.csv`, `per_window.csv`, `trajectory.png`, `errors.png` | report |
+| `analyse_run.py` | `metrics.yaml`, `per_area.csv`, figures, `.ply` clouds | report |
+
+### Two trajectories in `map.npz`
+
+`R`, `t` are the poses **as tracked** (what a live system knew at that moment); `final_R`,
+`final_t` re-attach every frame to its keyframe's **final, BA-refined** pose. `evaluate.py` and
+`analyse_run.py` use the tracked ones by default and the final ones with `--final`; without BA
+they are identical. After a tracking loss the run continues in a new **segment** (new map, own
+origin and scale); evaluation aligns each segment separately.
+
+## Experiments
+
+```bash
+# E3: bundle adjustment off / local / local+global
+uv run python scripts/run_slam.py --seq <seq> --ba off --out results/E3/ba_off
+uv run python scripts/plot_e3.py --ref <reference> \
+    --run "BA off=results/E3/ba_off/map.npz" --run "local BA=results/E3/ba_local/map.npz:final" \
+    --out results/E3/fig_e3
+```
+
+Development checks on TUM (has ground truth): `--ref tum:<seq>` in `evaluate.py` and
+`plot_e3.py`; `scripts/track_demo.py` tracks against a fixed two-view map.
+
+## Code map (`src/slam/`)
+
+| Module | Job |
+|---|---|
+| `io.py` | frame lists, calibration, TUM / COLMAP loaders, `segments.yaml`, video -> frames |
+| `calibration.py` | checkerboard calibration (Zhang, via OpenCV) |
+| `features.py` | SIFT (+ RootSIFT, grid), ratio-test + mutual matching, feature cache |
+| `geometry.py` | DLT triangulation, Sampson error, E (OpenCV USAC), pose from E (own) |
+| `initialisation.py` | two-view pair test (H/E ratio, cheirality, parallax), sliding `InitSearch` |
+| `map.py` | keyframes, map points and their two-way links, covisibility |
+| `tracking.py` | per-frame pose: local map -> matching -> PnP RANSAC -> own LM, re-classify |
+| `mapping.py` | keyframe rule, linking tracked points, triangulating new points |
+| `lm.py` | generic Levenberg–Marquardt (residual / Jacobian / update / solver as functions) |
+| `bundle_adjustment.py` | pose refinement, BA residuals + sparse Jacobian, Schur solve, local BA |
+| `relocalisation.py` | rank all keyframes, verify the best with PnP + LM |
+| `evaluation.py` | Umeyama Sim(3), ATE / RPE / drift / loop gap, point-cloud accuracy, per-area stats |
+
+`scripts/run_slam.py` holds the per-frame state machine (`SlamRun`: track -> relocalise ->
+lost -> search -> new segment) and writes the outputs.
