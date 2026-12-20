@@ -119,6 +119,7 @@ def insert_keyframe(m, frame, res, kp_px, desc, K, n_keyframes=5, thr_px=2.0,
     """
     kf_id = m.add_keyframe(frame, res["R"], res["t"], kp_px, desc)
     link_tracked(m, kf_id, res["matches"])
-    stats = triangulate_new_points(m, kf_id, K, n_keyframes, thr_px, min_point_angle_deg,
-                                   ratio, mutual)
+    stats = triangulate_new_points(m, kf_id, K, n_keyframes=n_keyframes, thr_px=thr_px,
+                                   min_point_angle_deg=min_point_angle_deg, ratio=ratio,
+                                   mutual=mutual)
     return kf_id, stats

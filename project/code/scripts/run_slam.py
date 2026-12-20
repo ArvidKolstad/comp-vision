@@ -407,8 +407,8 @@ class SlamRun:
             res["n_inliers"],
             seg.n_ref,
             k - seg.kf_rule_start,
-            mc["tau"],
-            mc["min_frames_between"],
+            tau=mc["tau"],
+            min_frames_between=mc["min_frames_between"],
         ):
             return
         kf_id, stats = insert_keyframe(
@@ -418,9 +418,9 @@ class SlamRun:
             kp_px,
             desc,
             self.K,
-            mc["n_keyframes"],
-            mc["thr_px"],
-            mc["min_point_angle_deg"],
+            n_keyframes=mc["n_keyframes"],
+            thr_px=mc["thr_px"],
+            min_point_angle_deg=mc["min_point_angle_deg"],
             **self.cfg["matching"],
         )
         row["is_keyframe"] = True

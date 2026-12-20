@@ -63,9 +63,11 @@ def refine_and_classify(
     """
     n_iter = 0
     for _ in range(max_rounds):
-        R, t, log = refine_pose(R, t, X[:, mask], x[:, mask], f, huber_px, lm_max_iter)
+        R, t, log = refine_pose(
+            R, t, X[:, mask], x[:, mask], f, huber_px=huber_px, max_iter=lm_max_iter
+        )
         n_iter += log["n_iter"]
-        new_mask, err = classify(R, t, X, x, f, thr_px)
+        new_mask, err = classify(R, t, X, x, f, thr_px=thr_px)
         stable = np.array_equal(new_mask, mask)
         mask = new_mask
         if stable or mask.sum() < 3:  # P3P minimum: fewer points cannot fix a pose
@@ -157,15 +159,24 @@ def track_frame(
     X = X_local[:, pairs[:, 1]]
     x = normalise_points(kp_px[:, pairs[:, 0]], K)
 
-    ransac = pnp_ransac(X, x, f, thr_px, ransac_iters, ransac_conf)
+    ransac = pnp_ransac(X, x, f, thr_px=thr_px, iters=ransac_iters, conf=ransac_conf)
     if ransac is None:
         return fail("pnp failed")
     R, t, mask = ransac
-    _, err = classify(R, t, X, x, f, thr_px)
+    _, err = classify(R, t, X, x, f, thr_px=thr_px)
     res["err_px_before"] = float(np.median(err[mask]))
 
     R, t, mask, err, n_iter = refine_and_classify(
-        R, t, X, x, mask, f, thr_px, huber_px, lm_max_iter, max_rounds
+        R,
+        t,
+        X,
+        x,
+        mask,
+        f,
+        thr_px=thr_px,
+        huber_px=huber_px,
+        lm_max_iter=lm_max_iter,
+        max_rounds=max_rounds,
     )
     res.update(
         R=R,

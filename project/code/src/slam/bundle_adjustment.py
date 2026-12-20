@@ -304,7 +304,8 @@ def local_ba(m, K, n_window=10, huber_px=2.0, outlier_px=2.0, gross_factor=10.0,
         compact = np.full(len(pids), -1)
         compact[used] = np.arange(len(used))
         R_f, t_f, X_u, log = bundle_adjust(R[:n_free], t[:n_free], X[:, used], R[n_free:], t[n_free:],
-                                           cam[keep], compact[pt[keep]], x[:, keep], f, huber_px, max_iter)
+                                           cam[keep], compact[pt[keep]], x[:, keep], f,
+                                           huber_px=huber_px, max_iter=max_iter)
         X = X.copy()
         X[:, used] = X_u
         return np.concatenate([R_f, R[n_free:]]), np.concatenate([t_f, t[n_free:]]), X, log
