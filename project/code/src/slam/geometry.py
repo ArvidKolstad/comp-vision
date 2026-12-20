@@ -90,7 +90,11 @@ def max_triangulation_angle(X, C):
     rays = X[None, :] - C
     rays = rays / np.linalg.norm(rays, axis=1, keepdims=True)
     cos_a = rays @ rays.T  # (n, n), cos of every pair's angle; the diagonal is 1
-    return float(np.degrees(np.arccos(np.clip(cos_a.min(), -1.0, 1.0)))) if len(C) > 1 else 0.0
+    return (
+        float(np.degrees(np.arccos(np.clip(cos_a.min(), -1.0, 1.0))))
+        if len(C) > 1
+        else 0.0
+    )
 
 
 def reprojection_error(P, X, x, f):

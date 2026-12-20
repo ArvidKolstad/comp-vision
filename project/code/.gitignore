@@ -10,6 +10,8 @@ data/**/*.MOV
 data/**/*.mp4
 data/**/frames/
 data/**/cache/
+data/**/*.png
+data/**/*.jpg
 
 # Public datasets (TUM RGB-D): images, depth and ground truth, re-downloadable
 data/tum_*/

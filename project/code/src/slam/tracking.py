@@ -25,8 +25,13 @@ def pnp_ransac(X, x, f, thr_px=2.0, iters=1000, conf=0.999):
     Returns R, t and the inlier mask (M,), or None if RANSAC finds no pose.
     """
     ok, rvec, tvec, inl = cv2.solvePnPRansac(
-        np.ascontiguousarray(X[:3].T), np.ascontiguousarray(x[:2].T), np.eye(3), None,
-        iterationsCount=iters, reprojectionError=thr_px / f, confidence=conf,
+        np.ascontiguousarray(X[:3].T),
+        np.ascontiguousarray(x[:2].T),
+        np.eye(3),
+        None,
+        iterationsCount=iters,
+        reprojectionError=thr_px / f,
+        confidence=conf,
         flags=cv2.SOLVEPNP_P3P,
     )
     if not ok or inl is None:
@@ -46,7 +51,9 @@ def classify(R, t, X, x, f, thr_px):
     return (depth > 0) & (err < thr_px), err
 
 
-def refine_and_classify(R, t, X, x, mask, f, thr_px=2.0, huber_px=2.0, lm_max_iter=20, max_rounds=3):
+def refine_and_classify(
+    R, t, X, x, mask, f, thr_px=2.0, huber_px=2.0, lm_max_iter=20, max_rounds=3
+):
     """Own LM on the inliers, then re-classify all matches with the better pose; repeat until the
     inlier set no longer changes (at most max_rounds).
 
@@ -66,9 +73,23 @@ def refine_and_classify(R, t, X, x, mask, f, thr_px=2.0, huber_px=2.0, lm_max_it
     return R, t, mask, err, n_iter
 
 
-def track_frame(m, kp_px, desc, K, ref_kf=None, n_local_keyframes=5, thr_px=2.0, min_inliers=30,
-                ransac_iters=1000, ransac_conf=0.999, huber_px=2.0, lm_max_iter=20, max_rounds=3,
-                ratio=0.8, mutual=True):
+def track_frame(
+    m,
+    kp_px,
+    desc,
+    K,
+    ref_kf=None,
+    n_local_keyframes=5,
+    thr_px=2.0,
+    min_inliers=30,
+    ransac_iters=1000,
+    ransac_conf=0.999,
+    huber_px=2.0,
+    lm_max_iter=20,
+    max_rounds=3,
+    ratio=0.8,
+    mutual=True,
+):
     """Pose of a new frame in the map, plus the diagnostics logged per frame.
 
     Steps: points seen in the local keyframes -> descriptor matching (ratio test + mutual)
@@ -95,9 +116,20 @@ def track_frame(m, kp_px, desc, K, ref_kf=None, n_local_keyframes=5, thr_px=2.0,
         lm_iter         : LM iterations over all rounds
     """
     f = K[0, 0]
-    res = {"success": False, "reason": None, "R": None, "t": None,
-           "matches": np.zeros((0, 2), dtype=int), "n_local": 0, "n_matches": 0, "n_inliers": 0,
-           "inlier_ratio": 0.0, "err_px_before": np.nan, "err_px_after": np.nan, "lm_iter": 0}
+    res = {
+        "success": False,
+        "reason": None,
+        "R": None,
+        "t": None,
+        "matches": np.zeros((0, 2), dtype=int),
+        "n_local": 0,
+        "n_matches": 0,
+        "n_inliers": 0,
+        "inlier_ratio": 0.0,
+        "err_px_before": np.nan,
+        "err_px_after": np.nan,
+        "lm_iter": 0,
+    }
 
     def fail(reason):
         res["reason"] = reason
@@ -105,9 +137,13 @@ def track_frame(m, kp_px, desc, K, ref_kf=None, n_local_keyframes=5, thr_px=2.0,
 
     if ref_kf is None:
         ref_kf = len(m.keyframes) - 1
-    ids, X_local, desc_local = m.local_points(m.covisible_keyframes(ref_kf, n_local_keyframes))
+    ids, X_local, desc_local = m.local_points(
+        m.covisible_keyframes(ref_kf, n_local_keyframes)
+    )
     res["n_local"] = len(ids)
-    pairs = match_descriptors(desc, desc_local, ratio, mutual)  # rows (keypoint i, local point j)
+    pairs = match_descriptors(
+        desc, desc_local, ratio, mutual
+    )  # rows (keypoint i, local point j)
     res["n_matches"] = len(pairs)
     if len(pairs) < min_inliers:
         return fail("too few matches")
@@ -121,11 +157,18 @@ def track_frame(m, kp_px, desc, K, ref_kf=None, n_local_keyframes=5, thr_px=2.0,
     _, err = classify(R, t, X, x, f, thr_px)
     res["err_px_before"] = float(np.median(err[mask]))
 
-    R, t, mask, err, n_iter = refine_and_classify(R, t, X, x, mask, f, thr_px, huber_px,
-                                                  lm_max_iter, max_rounds)
-    res.update(R=R, t=t, matches=np.stack([pairs[mask, 0], ids[pairs[mask, 1]]], axis=1),
-               n_inliers=int(mask.sum()), inlier_ratio=float(mask.mean()), lm_iter=n_iter,
-               err_px_after=float(np.median(err[mask])) if mask.any() else np.nan)
+    R, t, mask, err, n_iter = refine_and_classify(
+        R, t, X, x, mask, f, thr_px, huber_px, lm_max_iter, max_rounds
+    )
+    res.update(
+        R=R,
+        t=t,
+        matches=np.stack([pairs[mask, 0], ids[pairs[mask, 1]]], axis=1),
+        n_inliers=int(mask.sum()),
+        inlier_ratio=float(mask.mean()),
+        lm_iter=n_iter,
+        err_px_after=float(np.median(err[mask])) if mask.any() else np.nan,
+    )
     if mask.sum() < min_inliers:
         return fail("too few inliers")
     res["success"] = True
