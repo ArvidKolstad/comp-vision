@@ -32,7 +32,7 @@ class Keyframe:
 class MapPoint:
     id: int
     X: np.ndarray  # (3,) position in the world
-    desc: np.ndarray = None  # (128,) used to find the point in new frames
+    desc: np.ndarray | None = None  # (128,) used to find the point in new frames
     observations: dict = field(default_factory=dict)  # keyframe id -> keypoint index
 
 
@@ -110,13 +110,18 @@ class Map:
         Returns a list of keyframe ids.
         """
         weight = {}
-        for pid in self.keyframes[kf_id].point_ids[self.keyframes[kf_id].point_ids >= 0]:
+        for pid in self.keyframes[kf_id].point_ids[
+            self.keyframes[kf_id].point_ids >= 0
+        ]:
             for other in self.points[pid].observations:
                 if other != kf_id:
                     weight[other] = weight.get(other, 0) + 1
         ranked = sorted(weight, key=lambda k: (weight[k], k), reverse=True)[: n - 1]
-        newest = [k for k in range(len(self.keyframes) - 1, -1, -1)
-                  if k != kf_id and k not in weight]
+        newest = [
+            k
+            for k in range(len(self.keyframes) - 1, -1, -1)
+            if k != kf_id and k not in weight
+        ]
         return [kf_id] + ranked + newest[: n - 1 - len(ranked)]
 
     def local_points(self, kf_ids):
@@ -127,9 +132,7 @@ class Map:
             X    : (4, M) positions, homogeneous with last coordinate 1
             desc : (M, 128) descriptors
         """
-        ids = np.unique(
-            np.concatenate([self.keyframes[k].point_ids for k in kf_ids])
-        )
+        ids = np.unique(np.concatenate([self.keyframes[k].point_ids for k in kf_ids]))
         ids = ids[ids >= 0]
         X = np.array([self.points[p].X for p in ids]).reshape(-1, 3).T
         desc = np.array([self.points[p].desc for p in ids]).reshape(-1, 128)
