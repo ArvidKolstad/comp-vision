@@ -457,6 +457,133 @@ class SlamRun:
             R_wc[gt_idx[r]], p_wc[gt_idx[r]], R_wc[gt_idx[k]], p_wc[gt_idx[k]]
         )
 
+    def finish(self):
+        """End of the run: a summary per segment and, with ba.mode local+global, one global
+        BA per segment (every keyframe in the window; local_window then fixes the oldest
+        two, which removes the gauge freedom)."""
+        states = [row["state"] for row in self.log]
+        n_ok = sum(row["success"] for row in self.log)
+        print(
+            f"\nTracked {n_ok}/{len(self.log)} frames "
+            f"({states.count('reloc')} by relocalisation), {len(self.segments)} segment(s)"
+        )
+        for i, seg in enumerate(self.segments):
+            last = seg.traj[-1][0] if seg.traj else seg.start
+            print(
+                f"  segment {i}: frames {seg.start}-{last}, {len(seg.traj)} tracked, "
+                f"{len(seg.m.keyframes)} keyframes, {len(seg.m.points)} map points"
+            )
+            if self.ba_mode == "local+global" and len(seg.m.keyframes) > 2:
+                tic = time.perf_counter()
+                iters = tuple(self.cfg["ba"]["global_iters"])
+                ba = local_ba(
+                    seg.m,
+                    self.K,
+                    n_window=len(seg.m.keyframes),
+                    **{**self.ba_args, "iters": iters},
+                )
+                print(f"  global BA: {1000 * (time.perf_counter() - tic):.0f} ms, {ba}")
+
+
+# Output: log.csv, map.npz (everything evaluation needs, so it never re-runs the
+# pipeline) and the plots.
+
+
+def write_log(log, path):
+    """The per-frame log rows as CSV, one column per key."""
+    with open(path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(log[0]))
+        writer.writeheader()
+        writer.writerows(log)
+
+
+def final_poses(seg):
+    """Final trajectory of a segment: every frame re-attached to its reference keyframe's
+    final (BA-refined) pose, x_k = R_rel x_kf + t_rel  ->  R_k = R_rel R_kf,
+    t_k = R_rel t_kf + t_rel. Equal to the tracked poses when BA is off."""
+    kfs = seg.m.keyframes
+    return (
+        [R_rel @ kfs[i].R for i, R_rel, _ in seg.rel],
+        [R_rel @ kfs[i].t + t_rel for i, R_rel, t_rel in seg.rel],
+    )
+
+
+def point_info(seg):
+    """Per map point (in seg.m.points order): video frame of the keyframe that created it
+    (its oldest observation; gives the point its area in segments.yaml), number of
+    observing keyframes, and the largest triangulation angle among them (theory link)."""
+    kfs = seg.m.keyframes
+    return [
+        (
+            kfs[min(p.observations)].frame,
+            len(p.observations),
+            max_triangulation_angle(
+                p.X, np.array([kfs[k].centre for k in p.observations])
+            ),
+        )
+        for p in seg.m.points.values()
+    ]
+
+
+def stack(per_segment, shape):
+    """Concatenate per-segment lists into one array (empty segments give no rows)."""
+    rows = [x for items in per_segment for x in items]
+    return np.array(rows).reshape(-1, *shape)
+
+
+def save_map_npz(segments, start, path):
+    """All segments in one map.npz. Arrays per tracked frame (frames, R, t, final_R,
+    final_t, segment), per keyframe (kf_*), per point (point_ids, X, point_segment and the
+    point_* info for analyse_run) and per segment (scale = metres per unit, seg_start)."""
+    finals = [final_poses(seg) for seg in segments]
+    info = [row for seg in segments for row in point_info(seg)]
+    np.savez(
+        path,
+        frames=np.array([k for seg in segments for k, _, _ in seg.traj], dtype=int),
+        R=stack([[R for _, R, _ in seg.traj] for seg in segments], (3, 3)),
+        t=stack([[t for _, _, t in seg.traj] for seg in segments], (3,)),
+        final_R=stack([f[0] for f in finals], (3, 3)),
+        final_t=stack([f[1] for f in finals], (3,)),
+        segment=np.array(
+            [i for i, seg in enumerate(segments) for _ in seg.traj], dtype=int
+        ),
+        kf_frames=np.array([kf.frame for seg in segments for kf in seg.m.keyframes]),
+        kf_R=stack([[kf.R for kf in seg.m.keyframes] for seg in segments], (3, 3)),
+        kf_t=stack([[kf.t for kf in seg.m.keyframes] for seg in segments], (3,)),
+        kf_segment=np.array(
+            [i for i, seg in enumerate(segments) for _ in seg.m.keyframes]
+        ),
+        point_ids=np.array([p for seg in segments for p in seg.m.points], dtype=int),
+        X=stack([[p.X for p in seg.m.points.values()] for seg in segments], (3,)).T,
+        point_segment=np.array(
+            [i for i, seg in enumerate(segments) for _ in seg.m.points]
+        ),
+        point_first_frame=np.array([r[0] for r in info], dtype=int),
+        point_n_obs=np.array([r[1] for r in info], dtype=int),
+        point_angle_deg=np.array([r[2] for r in info]),
+        scale=np.array([seg.metres_per_unit for seg in segments]),
+        seg_start=np.array([seg.start for seg in segments]),
+        start=start,
+    )
+
+
+def save_plots(run, min_inliers, out):
+    """diagnostics.png for the whole run; per segment i a map_3d.png and, with ground
+    truth, a trajectory.png (suffix _seg<i> for i > 0)."""
+    plot_diagnostics(run.log, min_inliers, out / "diagnostics.png")
+    for i, seg in enumerate(run.segments):
+        suffix = f"_seg{i}" if i else ""
+        X = np.array([p.X for p in seg.m.points.values()]).reshape(-1, 3).T
+        C_kf = np.array([kf.centre for kf in seg.m.keyframes])
+        s = seg.metres_per_unit
+        gt = [(k, R, t, run.gt_pose(seg.start, k)) for k, R, t in seg.traj]
+        with_gt = [(R, t, g) for _, R, t, g in gt if g is not None]
+        if with_gt:
+            C_est = np.array([-R.T @ t for R, t, _ in with_gt])
+            C_gt = np.array([-R_g.T @ t_g for _, _, (R_g, t_g) in with_gt])
+            plot_trajectory(C_est, C_gt, C_kf, s, out / f"trajectory{suffix}.png")
+        plot_map(X, C_kf, s, out / f"map_3d{suffix}.png")
+
 
 def main():
     parser = argparse.ArgumentParser(description="Tracking + mapping on a sequence.")
@@ -493,15 +620,12 @@ def main():
         ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml"))
     )
     frames = load_sequence(seq_dir)
-    gt_idx, R_wc, p_wc = load_groundtruth_index(
-        seq_dir, frames
-    )  # all -1 without ground truth
-    start = (
-        args.start if args.start is not None else int(np.argmax(gt_idx >= 0))
-    )  # 0 without
+    # Ground truth (TUM only): gt_idx is -1 for every frame without it.
+    gt_idx, R_wc, p_wc = load_groundtruth_index(seq_dir, frames)
+    # Default start: the first frame with ground truth (frame 0 without ground truth).
+    start = args.start if args.start is not None else int(np.argmax(gt_idx >= 0))
     out = args.out or ROOT / "results" / "run_slam" / args.seq
-    bc = cfg["ba"]
-    ba_mode = args.ba or bc["mode"]
+    ba_mode = args.ba or cfg["ba"]["mode"]
     out.mkdir(parents=True, exist_ok=True)
 
     def features(k):
@@ -516,114 +640,13 @@ def main():
     run = SlamRun(K, cfg, features, (gt_idx, R_wc, p_wc), ba_mode, start, window)
     for k in range(start + 1, end):
         run.step(k)
-    segments, log = run.segments, run.log
-
-    if not segments:
-        print(
-            f"No initial pair found in frames {start}-{end - 1}; run init_demo.py to see why."
-        )
+    if not run.segments:
+        print(f"No initial pair found in frames {start}-{end - 1}; see init_demo.py.")
         return
-    with open(out / "log.csv", "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(log[0]))
-        writer.writeheader()
-        writer.writerows(log)
-    states = [row["state"] for row in log]
-    n_ok = sum(row["success"] for row in log)
-    print(
-        f"\nTracked {n_ok}/{len(log)} frames ({states.count('reloc')} by relocalisation), "
-        f"{len(segments)} segment(s)"
-    )
-    for i, seg in enumerate(segments):
-        print(
-            f"  segment {i}: frames {seg.start}-{seg.traj[-1][0] if seg.traj else seg.start}, "
-            f"{len(seg.traj)} tracked, {len(seg.m.keyframes)} keyframes, {len(seg.m.points)} map points"
-        )
-        if ba_mode == "local+global" and len(seg.m.keyframes) > 2:
-            # Global BA: every keyframe in the window; local_window then fixes the oldest two (the gauge).
-            tic = time.perf_counter()
-            ba = local_ba(
-                seg.m,
-                K,
-                n_window=len(seg.m.keyframes),
-                **{**run.ba_args, "iters": tuple(bc["global_iters"])},
-            )
-            print(f"  global BA: {1000 * (time.perf_counter() - tic):.0f} ms, {ba}")
-
-    # Final trajectory: every frame re-attached to its reference keyframe's final pose,
-    # x_k = R_rel x_kf + t_rel  ->  R_k = R_rel R_kf,  t_k = R_rel t_kf + t_rel.
-    def final_poses(seg):
-        kfs = seg.m.keyframes
-        return (
-            [R_rel @ kfs[i].R for i, R_rel, _ in seg.rel],
-            [R_rel @ kfs[i].t + t_rel for i, R_rel, t_rel in seg.rel],
-        )
-
-    def stack(per_segment, shape):
-        """Concatenate per-segment lists into one array (empty segments give no rows)."""
-        rows = [x for items in per_segment for x in items]
-        return np.array(rows).reshape(-1, *shape)
-
-    def point_info(seg):
-        """Per map point (in seg.m.points order): video frame of the keyframe that created it
-        (its oldest observation; gives the point its area in segments.yaml), number of
-        observing keyframes, and the largest triangulation angle among them (theory link)."""
-        kfs = seg.m.keyframes
-        return [
-            (
-                kfs[min(p.observations)].frame,
-                len(p.observations),
-                max_triangulation_angle(
-                    p.X, np.array([kfs[k].centre for k in p.observations])
-                ),
-            )
-            for p in seg.m.points.values()
-        ]
-
-    # Everything evaluation needs, so it does not have to re-run the pipeline.
-    finals = [final_poses(seg) for seg in segments]
-    info = [row for seg in segments for row in point_info(seg)]
-    np.savez(
-        out / "map.npz",
-        frames=np.array([k for seg in segments for k, _, _ in seg.traj], dtype=int),
-        R=stack([[R for _, R, _ in seg.traj] for seg in segments], (3, 3)),
-        t=stack([[t for _, _, t in seg.traj] for seg in segments], (3,)),
-        final_R=stack([f[0] for f in finals], (3, 3)),
-        final_t=stack([f[1] for f in finals], (3,)),
-        segment=np.array(
-            [i for i, seg in enumerate(segments) for _ in seg.traj], dtype=int
-        ),
-        kf_frames=np.array([kf.frame for seg in segments for kf in seg.m.keyframes]),
-        kf_R=stack([[kf.R for kf in seg.m.keyframes] for seg in segments], (3, 3)),
-        kf_t=stack([[kf.t for kf in seg.m.keyframes] for seg in segments], (3,)),
-        kf_segment=np.array(
-            [i for i, seg in enumerate(segments) for _ in seg.m.keyframes]
-        ),
-        point_ids=np.array([p for seg in segments for p in seg.m.points], dtype=int),
-        X=stack([[p.X for p in seg.m.points.values()] for seg in segments], (3,)).T,
-        point_segment=np.array(
-            [i for i, seg in enumerate(segments) for _ in seg.m.points]
-        ),
-        point_first_frame=np.array([r[0] for r in info], dtype=int),
-        point_n_obs=np.array([r[1] for r in info], dtype=int),
-        point_angle_deg=np.array([r[2] for r in info]),
-        scale=np.array([seg.metres_per_unit for seg in segments]),
-        seg_start=np.array([seg.start for seg in segments]),
-        start=start,
-    )
-
-    plot_diagnostics(log, cfg["tracking"]["min_inliers"], out / "diagnostics.png")
-    for i, seg in enumerate(segments):
-        suffix = f"_seg{i}" if i else ""
-        X = np.array([p.X for p in seg.m.points.values()]).reshape(-1, 3).T
-        C_kf = np.array([kf.centre for kf in seg.m.keyframes])
-        s = seg.metres_per_unit
-        gt = [(k, R, t, run.gt_pose(seg.start, k)) for k, R, t in seg.traj]
-        with_gt = [(R, t, g) for _, R, t, g in gt if g is not None]
-        if with_gt:
-            C_est = np.array([-R.T @ t for R, t, _ in with_gt])
-            C_gt = np.array([-R_g.T @ t_g for _, _, (R_g, t_g) in with_gt])
-            plot_trajectory(C_est, C_gt, C_kf, s, out / f"trajectory{suffix}.png")
-        plot_map(X, C_kf, s, out / f"map_3d{suffix}.png")
+    write_log(run.log, out / "log.csv")
+    run.finish()
+    save_map_npz(run.segments, start, out / "map.npz")
+    save_plots(run, cfg["tracking"]["min_inliers"], out)
     print(f"Plots, log and map written to {out}")
 
 
