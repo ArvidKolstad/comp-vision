@@ -73,6 +73,26 @@ def refine_and_classify(
     return R, t, mask, err, n_iter
 
 
+def empty_result(reason=None):
+    """A track_frame result for a frame without a pose. Shared by track_frame (filled in as it
+    goes), relocalise (no candidate to verify) and run_slam (no map yet), so the log always has
+    the same keys."""
+    return {
+        "success": False,
+        "reason": reason,
+        "R": None,
+        "t": None,
+        "matches": np.zeros((0, 2), dtype=int),
+        "n_local": 0,
+        "n_matches": 0,
+        "n_inliers": 0,
+        "inlier_ratio": 0.0,
+        "err_px_before": np.nan,
+        "err_px_after": np.nan,
+        "lm_iter": 0,
+    }
+
+
 def track_frame(
     m,
     kp_px,
@@ -116,20 +136,7 @@ def track_frame(
         lm_iter         : LM iterations over all rounds
     """
     f = K[0, 0]
-    res = {
-        "success": False,
-        "reason": None,
-        "R": None,
-        "t": None,
-        "matches": np.zeros((0, 2), dtype=int),
-        "n_local": 0,
-        "n_matches": 0,
-        "n_inliers": 0,
-        "inlier_ratio": 0.0,
-        "err_px_before": np.nan,
-        "err_px_after": np.nan,
-        "lm_iter": 0,
-    }
+    res = empty_result()
 
     def fail(reason):
         res["reason"] = reason

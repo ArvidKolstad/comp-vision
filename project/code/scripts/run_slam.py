@@ -56,7 +56,7 @@ from slam.io import (
 from slam.map import Map, map_from_initialisation
 from slam.mapping import insert_keyframe, need_keyframe
 from slam.relocalisation import relocalise
-from slam.tracking import track_frame
+from slam.tracking import empty_result, track_frame
 
 ROOT = (
     Path(__file__).resolve().parents[1]
@@ -82,15 +82,18 @@ class Segment:
     """One map with its own world frame (camera `start`) and scale; re-initialisation starts a new one."""
 
     m: Map
-    start: int  # reference frame of the init pair
-    s: float  # metres per map unit from ground truth (1 without)
-    ref_kf: int  # reference keyframe: the newest, or the one relocalisation found
-    last_kf_frame: int  # frame of the last keyframe (or of the last relocalisation)
-    n_ref: int = None  # inliers of the first frame tracked after last_kf_frame
-    traj: list = field(default_factory=list)  # (frame, R, t) as tracked
-    rel: list = field(
-        default_factory=list
-    )  # (reference keyframe id, R_rel, t_rel) per tracked frame
+    start: int  # reference frame of the init pair; its camera is the world origin
+    # Monocular scale is unknown: map units -> metres from the init pair's ground-truth
+    # baseline (1 without ground truth; then evaluate against COLMAP instead).
+    metres_per_unit: float
+    ref_kf: int  # keyframe tracked against: the newest, or the one reloc. found
+    # Video frame the keyframe rule counts from (frames_since_kf in need_keyframe): the frame
+    # of the last keyframe, or of the last relocalisation (the rule starts over there).
+    kf_rule_start: int
+    n_ref: int = None  # inliers of the first frame tracked after kf_rule_start
+    traj: list = field(default_factory=list)  # (frame, R, t) as tracked (online)
+    # (reference keyframe id, R_rel, t_rel) per tracked frame; gives final_R / final_t
+    rel: list = field(default_factory=list)
 
 
 def plot_diagnostics(log, min_inliers, path):
@@ -172,6 +175,289 @@ def plot_map(X, C_kf, s, path):
     plt.close(fig)
 
 
+def new_row(k, res, reloc, reloc_ms, segment):
+    """The log row of frame k, with defaults for what later steps fill in (state, keyframe,
+    BA, error vs. ground truth). reloc is the relocalisation result, None if it did not run."""
+    best = (-1, 0, 0)  # (keyframe, matches, inliers) of the best relocalisation attempt
+    if reloc is not None:
+        if reloc["candidates"]:
+            best = max(reloc["candidates"], key=lambda c: c[2])
+        else:
+            best = (*reloc["top_ranked"], 0)
+    return {
+        "frame": k,
+        **{key: res[key] for key in LOG_KEYS if key != "frame"},
+        "state": "track",
+        "segment": segment,
+        "is_keyframe": False,
+        "n_new_points": 0,
+        "rot_err_deg": np.nan,
+        "pos_err_cm": np.nan,
+        "reloc_ms": reloc_ms,
+        "reloc_kf": best[0],
+        "reloc_matches": best[1],
+        "reloc_inliers": best[2],
+        "ba_ms": np.nan,
+        "ba_outliers": np.nan,
+        "ba_points_removed": np.nan,
+        "ba_err_before": np.nan,
+        "ba_err_after": np.nan,
+    }
+
+
+def print_row(row, res):
+    """One console line per frame."""
+    note = f"KF +{row['n_new_points']}" if row["is_keyframe"] else res["reason"] or ""
+    if not np.isnan(row["ba_ms"]):
+        note += f", BA {row['ba_ms']:.0f} ms, {row['ba_outliers']} outlier obs"
+    if not np.isnan(row["reloc_ms"]):
+        note += (
+            f", reloc {row['reloc_ms']:.0f} ms (best KF {row['reloc_kf']}: "
+            f"{row['reloc_matches']} matches, {row['reloc_inliers']} inliers)"
+        )
+    print(
+        f"{row['frame']:4d} {row['state']:6s} s{row['segment']}: "
+        f"{row['n_inliers']:4d}/{row['n_matches']:4d} inliers, map {row['map_size']:5d}, "
+        f"rot {row['rot_err_deg']:6.2f} deg, pos {row['pos_err_cm']:6.1f} cm  {note}"
+    )
+
+
+class SlamRun:
+    """The per-frame loop of the pipeline and its state.
+
+    State: segments (one Map each; the last one is the current map), lost (failed frames in
+    a row) and search (an InitSearch while looking for an init pair, else None).
+
+    Per frame, step(k):
+      1. locate      track against the local map of the reference keyframe; if that fails,
+                     or while searching, relocalise against all keyframes of the current map
+      2. on_pose     a pose was found: state 'track' (or 'reloc'), then keyframe decision
+                     (+ local BA), trajectory and error vs. ground truth
+         on_failure  no pose: state 'lost'; after max_lost lost frames in a row an init
+                     search starts; while searching ('search') each frame tries the pair
+                     (search reference, k), and an accepted pair starts a new segment ('init')
+    The first init is the same search: a run starts with search set and no segment yet, so a
+    video that starts at a white wall waits for texture instead of failing.
+    """
+
+    def __init__(self, K, cfg, features, gt, ba_mode, start, window):
+        """features(k) -> (kp_px, desc) of frame k; gt = (gt_idx, R_wc, p_wc) from
+        load_groundtruth_index (all -1 without ground truth); start = first reference frame;
+        window = init_search.window."""
+        self.K, self.cfg, self.features, self.gt = K, cfg, features, gt
+        self.ba_mode, self.window = ba_mode, window
+        bc = cfg["ba"]
+        self.ba_args = dict(
+            huber_px=bc["huber_px"],
+            outlier_px=bc["outlier_px"],
+            gross_factor=bc["gross_factor"],
+            iters=tuple(bc["iters"]),
+        )
+        self.segments, self.log = [], []
+        self.lost = 0
+        self.search = InitSearch(start, window, K, cfg, features)
+
+    @property
+    def searching(self):
+        return self.search is not None
+
+    @property
+    def seg(self):
+        """The current segment (None before the first init)."""
+        return self.segments[-1] if self.segments else None
+
+    def step(self, k):
+        """Process frame k and append its row to the log."""
+        kp_px, desc = self.features(k)
+        res, reloc, reloc_ms = self.locate(kp_px, desc)
+        row = new_row(k, res, reloc, reloc_ms, len(self.segments) - 1)
+        if res["success"]:
+            self.on_pose(k, res, reloc is not None, kp_px, desc, row)
+        else:
+            self.on_failure(k, row)
+        seg = self.seg  # on_failure may have started a new one
+        row["map_size"] = len(seg.m.points) if seg else 0
+        row["n_keyframes"] = len(seg.m.keyframes) if seg else 0
+        self.log.append(row)
+        print_row(row, res)
+
+    def locate(self, kp_px, desc):
+        """Try to find the pose of a frame in the current map.
+
+        Returns (res, reloc, reloc_ms): res is the result to log and act on, reloc the
+        relocalisation result (None if relocalisation did not run) and its time in ms.
+        """
+        seg = self.seg
+        if seg is None:  # before the first init there is no map to locate in
+            return empty_result("no map yet"), None, np.nan
+        res = None
+        if not self.searching:
+            res = track_frame(
+                seg.m,
+                kp_px,
+                desc,
+                self.K,
+                ref_kf=seg.ref_kf,
+                **self.cfg["tracking"],
+                **self.cfg["matching"],
+            )
+            if res["success"]:
+                return res, None, np.nan
+        tic = time.perf_counter()
+        reloc = relocalise(
+            seg.m,
+            kp_px,
+            desc,
+            self.K,
+            **self.cfg["reloc"],
+            tracking=self.cfg["tracking"],
+            **self.cfg["matching"],
+        )
+        reloc_ms = 1000 * (time.perf_counter() - tic)
+        # Act on the relocalisation if it found the pose, or if there was no tracking attempt
+        # (searching); otherwise log the failed tracking attempt, which says more.
+        if reloc["success"] or res is None:
+            res = reloc
+        return res, reloc, reloc_ms
+
+    def on_pose(self, k, res, relocalised, kp_px, desc, row):
+        """A pose was found: back to tracking, then keyframe + BA, trajectory, GT error."""
+        seg = self.seg
+        if relocalised:
+            # Back in the map. The found keyframe is the reference; the keyframe rule starts
+            # over as after a new keyframe, so the uncertain first frames add no keyframes.
+            row["state"] = "reloc"
+            seg.ref_kf, seg.n_ref, seg.kf_rule_start = res["ref_kf"], None, k
+        self.lost, self.search = 0, None
+        self.keyframe_and_ba(seg, k, res, kp_px, desc, row)
+        self.record_pose(seg, k, res, row)
+        self.gt_error(seg, k, res, row)
+
+    def on_failure(self, k, row):
+        """No pose: count the failure. After max_lost failures in a row an init search starts
+        from this frame (its first try is the next frame); while searching, try the pair
+        (search reference, k) and start a new segment if it is accepted."""
+        self.lost += 1
+        row["state"] = "lost"
+        if not self.searching:
+            if self.lost >= self.cfg["run"]["max_lost"]:
+                self.search = InitSearch(
+                    k, self.window, self.K, self.cfg, self.features
+                )
+                print(
+                    f"Lost: {self.lost} failed frames in a row; "
+                    f"searching for a new init pair from frame {k}"
+                )
+            return
+        row["state"] = "search"
+        pair, _ = self.search.step(k)
+        if pair is not None:
+            self.segments.append(self.start_segment(*pair))
+            row.update(state="init", segment=len(self.segments) - 1)
+            print(
+                f"Segment {len(self.segments) - 1}: init pair {pair[1]}-{k}, "
+                f"{len(self.seg.m.points)} map points"
+            )
+            self.lost, self.search = 0, None
+
+    def start_segment(self, init, r, k, kp_a, kp_b, pairs):
+        """New map from an accepted init pair (r, k). Monocular scale is unknown: one factor
+        from the pair's ground-truth baseline turns map units into metres (1 without ground
+        truth). Nothing corrects it afterwards, so scale drift shows up as a growing position
+        error, and every segment has its own scale."""
+        desc_a, desc_b = self.features(r)[1], self.features(k)[1]
+        m = map_from_initialisation(init, r, k, kp_a, desc_a, kp_b, desc_b, pairs)
+        gt = self.gt_pose(r, k)
+        if gt is None:
+            metres_per_unit = 1.0
+        else:
+            metres_per_unit = np.linalg.norm(gt[1]) / np.linalg.norm(init["t"])
+        return Segment(
+            m, r, metres_per_unit, ref_kf=len(m.keyframes) - 1, kf_rule_start=k
+        )
+
+    def keyframe_and_ba(self, seg, k, res, kp_px, desc, row):
+        """Keyframe decision; for a new keyframe also mapping and (if on) local BA."""
+        mc = self.cfg["mapping"]
+        # The first frame after a keyframe (or relocalisation) only sets the reference.
+        if seg.n_ref is None:
+            seg.n_ref = res["n_inliers"]
+            return
+        if not need_keyframe(
+            res["n_inliers"],
+            seg.n_ref,
+            k - seg.kf_rule_start,
+            mc["tau"],
+            mc["min_frames_between"],
+        ):
+            return
+        kf_id, stats = insert_keyframe(
+            seg.m,
+            k,
+            res,
+            kp_px,
+            desc,
+            self.K,
+            mc["n_keyframes"],
+            mc["thr_px"],
+            mc["min_point_angle_deg"],
+            **self.cfg["matching"],
+        )
+        row["is_keyframe"] = True
+        row["n_new_points"] = sum(pair["n_new"] for pair in stats)
+        seg.kf_rule_start, seg.n_ref, seg.ref_kf = k, None, kf_id
+        if self.ba_mode != "off":
+            tic = time.perf_counter()
+            ba = local_ba(
+                seg.m, self.K, n_window=self.cfg["ba"]["n_window"], **self.ba_args
+            )
+            row.update(
+                ba_ms=1000 * (time.perf_counter() - tic),
+                ba_outliers=ba.get("n_outliers"),
+                ba_points_removed=ba.get("n_points_removed"),
+                ba_err_before=ba.get("err_px_before"),
+                ba_err_after=ba.get("err_px_after"),
+            )
+
+    def record_pose(self, seg, k, res, row):
+        """Store the pose twice: as tracked (traj, the online trajectory) and relative to the
+        reference keyframe (rel), which re-attaches the frame to that keyframe's final,
+        BA-refined pose at the end of the run (final_R / final_t)."""
+        seg.traj.append((k, res["R"], res["t"]))
+        # The reference keyframe is the frame itself if it just became one; BA may have moved
+        # it, so take the keyframe's pose rather than the tracked one.
+        kf = seg.m.keyframes[seg.ref_kf]
+        R_rel, t_rel = relative_motion(
+            kf.R[None], kf.t[None], res["R"][None], res["t"][None]
+        )
+        if row["is_keyframe"]:
+            R_rel, t_rel = np.eye(3)[None], np.zeros((1, 3))
+        seg.rel.append((kf.id, R_rel[0], t_rel[0]))
+
+    def gt_error(self, seg, k, res, row):
+        """Rotation and position error vs. ground truth, for the live diagnostics (TUM only;
+        without ground truth the columns stay NaN). The real evaluation is evaluate.py."""
+        gt = self.gt_pose(seg.start, k)
+        if gt is None:
+            return
+        # Both poses relative to camera seg.start, the segment's world frame; C = -R^T t.
+        R_gt, t_gt = gt
+        C = -res["R"].T @ res["t"]
+        row["rot_err_deg"] = rotation_error_deg(res["R"], R_gt)
+        err_m = np.linalg.norm(seg.metres_per_unit * C + R_gt.T @ t_gt)
+        row["pos_err_cm"] = err_m * 100
+
+    def gt_pose(self, r, k):
+        """Ground-truth pose of frame k relative to camera r (a segment's world frame), or
+        None without ground truth for either frame."""
+        gt_idx, R_wc, p_wc = self.gt
+        if gt_idx[r] < 0 or gt_idx[k] < 0:
+            return None
+        return relative_pose(
+            R_wc[gt_idx[r]], p_wc[gt_idx[r]], R_wc[gt_idx[k]], p_wc[gt_idx[k]]
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description="Tracking + mapping on a sequence.")
     parser.add_argument("--seq", required=True, help="folder name under data/")
@@ -203,7 +489,6 @@ def main():
     seq_dir = ROOT / "data" / args.seq
     cache = seq_dir / "cache"
     cfg = yaml.safe_load((ROOT / args.config).read_text())
-    mc, rc = cfg["mapping"], cfg["run"]
     K, _, _ = load_calibration(
         ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml"))
     )
@@ -217,222 +502,21 @@ def main():
     out = args.out or ROOT / "results" / "run_slam" / args.seq
     bc = cfg["ba"]
     ba_mode = args.ba or bc["mode"]
-    ba_args = dict(
-        huber_px=bc["huber_px"],
-        outlier_px=bc["outlier_px"],
-        gross_factor=bc["gross_factor"],
-        iters=tuple(bc["iters"]),
-    )
     out.mkdir(parents=True, exist_ok=True)
 
     def features(k):
         return load_or_detect(cache, k, load_gray(frames[k][1]), cfg["features"])
-
-    def gt_pose(r, k):
-        """Ground-truth pose of frame k relative to camera r (a segment's world frame), or None."""
-        if gt_idx[r] < 0 or gt_idx[k] < 0:
-            return None
-        return relative_pose(
-            R_wc[gt_idx[r]], p_wc[gt_idx[r]], R_wc[gt_idx[k]], p_wc[gt_idx[k]]
-        )
-
-    def start_segment(init, r, k, kp_a, kp_b, pairs):
-        """New map from an accepted init pair (r, k). Monocular scale is unknown: one factor s from
-        the pair's ground-truth baseline turns map units into metres (s = 1 without ground truth;
-        evaluate against COLMAP instead). Nothing corrects it afterwards, so scale drift shows up as
-        a growing position error, and every segment has its own scale."""
-        m = map_from_initialisation(
-            init, r, k, kp_a, features(r)[1], kp_b, features(k)[1], pairs
-        )
-        gt = gt_pose(r, k)
-        s = 1.0 if gt is None else np.linalg.norm(gt[1]) / np.linalg.norm(init["t"])
-        return Segment(m, r, s, ref_kf=len(m.keyframes) - 1, last_kf_frame=k)
-
-    def after_tracked(seg, k, res, kp_px, desc, row):
-        """A frame with a pose: keyframe decision, mapping + local BA, trajectory, error vs. GT."""
-        m = seg.m
-        if seg.n_ref is None:
-            seg.n_ref = res["n_inliers"]
-        elif need_keyframe(
-            res["n_inliers"],
-            seg.n_ref,
-            k - seg.last_kf_frame,
-            mc["tau"],
-            mc["min_frames_between"],
-        ):
-            kf_id, stats = insert_keyframe(
-                m,
-                k,
-                res,
-                kp_px,
-                desc,
-                K,
-                mc["n_keyframes"],
-                mc["thr_px"],
-                mc["min_point_angle_deg"],
-                **cfg["matching"],
-            )
-            row["is_keyframe"] = True
-            row["n_new_points"] = sum(pair["n_new"] for pair in stats)
-            seg.last_kf_frame, seg.n_ref, seg.ref_kf = k, None, kf_id
-            if ba_mode != "off":
-                tic = time.perf_counter()
-                ba = local_ba(m, K, n_window=bc["n_window"], **ba_args)
-                row.update(
-                    ba_ms=1000 * (time.perf_counter() - tic),
-                    ba_outliers=ba.get("n_outliers"),
-                    ba_points_removed=ba.get("n_points_removed"),
-                    ba_err_before=ba.get("err_px_before"),
-                    ba_err_after=ba.get("err_px_after"),
-                )
-        seg.traj.append((k, res["R"], res["t"]))
-        # The pose relative to the reference keyframe (itself if it just became one; BA may have
-        # moved it, so take the keyframe's pose rather than the tracked one).
-        kf = m.keyframes[seg.ref_kf]
-        R_rel, t_rel = relative_motion(
-            kf.R[None], kf.t[None], res["R"][None], res["t"][None]
-        )
-        if row["is_keyframe"]:
-            R_rel, t_rel = np.eye(3)[None], np.zeros((1, 3))
-        seg.rel.append((kf.id, R_rel[0], t_rel[0]))
-        gt = gt_pose(seg.start, k)
-        if gt is not None:
-            # Both poses relative to camera seg.start, the segment's world frame; C = -R^T t.
-            R_gt, t_gt = gt
-            row["rot_err_deg"] = rotation_error_deg(res["R"], R_gt)
-            row["pos_err_cm"] = (
-                np.linalg.norm(seg.s * (-res["R"].T @ res["t"]) + R_gt.T @ t_gt) * 100
-            )
 
     end = (
         len(frames)
         if args.max_frames_run is None
         else min(len(frames), start + 1 + args.max_frames_run)
     )
-    segments, log = [], []
-    lost = 0  # failed frames in a row
-    # The first init is the same search as the re-init after a loss (InitSearch, shared with
-    # init_demo), so a video that starts at a white wall waits for texture instead of failing.
     window = args.max_frames or cfg["init_search"]["window"]
-    search = InitSearch(start, window, K, cfg, features)  # None while tracking
-    no_map = {
-        "success": False,
-        "reason": "no map yet",
-        "n_local": 0,
-        "n_matches": 0,
-        "n_inliers": 0,
-        "inlier_ratio": 0.0,
-        "err_px_before": np.nan,
-        "err_px_after": np.nan,
-        "lm_iter": 0,
-    }
+    run = SlamRun(K, cfg, features, (gt_idx, R_wc, p_wc), ba_mode, start, window)
     for k in range(start + 1, end):
-        seg = segments[-1] if segments else None
-        kp_px, desc = features(k)
-        res = no_map if seg is None else None
-        if seg is not None and search is None:
-            res = track_frame(
-                seg.m,
-                kp_px,
-                desc,
-                K,
-                ref_kf=seg.ref_kf,
-                **cfg["tracking"],
-                **cfg["matching"],
-            )
-        reloc, reloc_ms = None, np.nan
-        if seg is not None and (res is None or not res["success"]):
-            tic = time.perf_counter()
-            reloc = relocalise(
-                seg.m,
-                kp_px,
-                desc,
-                K,
-                **cfg["reloc"],
-                tracking=cfg["tracking"],
-                **cfg["matching"],
-            )
-            reloc_ms = 1000 * (time.perf_counter() - tic)
-            if reloc["success"] or res is None:
-                res = (
-                    reloc  # while searching there is no tracking attempt to log instead
-                )
-        best = (
-            -1,
-            0,
-            0,
-        )  # (keyframe, matches, inliers) of the best relocalisation attempt
-        if reloc is not None:
-            best = (
-                max(reloc["candidates"], key=lambda c: c[2])
-                if reloc["candidates"]
-                else (*reloc["top_ranked"], 0)
-            )
-        row = {key: res[key] for key in LOG_KEYS if key != "frame"}
-        row = {
-            "frame": k,
-            **row,
-            "state": "track",
-            "segment": len(segments) - 1,
-            "is_keyframe": False,
-            "n_new_points": 0,
-            "rot_err_deg": np.nan,
-            "pos_err_cm": np.nan,
-            "reloc_ms": reloc_ms,
-            "reloc_kf": best[0],
-            "reloc_matches": best[1],
-            "reloc_inliers": best[2],
-            "ba_ms": np.nan,
-            "ba_outliers": np.nan,
-            "ba_points_removed": np.nan,
-            "ba_err_before": np.nan,
-            "ba_err_after": np.nan,
-        }
-
-        if res["success"]:
-            if reloc is not None:
-                # Back in the map. The found keyframe is the reference; the keyframe rule starts
-                # over as after a new keyframe, so the uncertain first frames add no keyframes.
-                row["state"] = "reloc"
-                seg.ref_kf, seg.n_ref, seg.last_kf_frame = res["ref_kf"], None, k
-            lost, search = 0, None
-            after_tracked(seg, k, res, kp_px, desc, row)
-        else:
-            lost += 1
-            row["state"] = "lost"
-            if search is None and lost >= rc["max_lost"]:
-                search = InitSearch(k, window, K, cfg, features)
-                print(
-                    f"Lost: {lost} failed frames in a row; searching for a new init pair from frame {k}"
-                )
-            elif search is not None:
-                row["state"] = "search"
-                pair, _ = search.step(k)
-                if pair is not None:
-                    segments.append(start_segment(*pair))
-                    row.update(state="init", segment=len(segments) - 1)
-                    print(
-                        f"Segment {len(segments) - 1}: init pair {pair[1]}-{k}, "
-                        f"{len(segments[-1].m.points)} map points"
-                    )
-                    lost, search = 0, None
-
-        seg = segments[-1] if segments else None
-        row["map_size"] = len(seg.m.points) if seg else 0
-        row["n_keyframes"] = len(seg.m.keyframes) if seg else 0
-        log.append(row)
-        note = (
-            f"KF +{row['n_new_points']}" if row["is_keyframe"] else res["reason"] or ""
-        )
-        if not np.isnan(row["ba_ms"]):
-            note += f", BA {row['ba_ms']:.0f} ms, {row['ba_outliers']} outlier obs"
-        if not np.isnan(reloc_ms):
-            note += f", reloc {reloc_ms:.0f} ms (best KF {best[0]}: {best[1]} matches, {best[2]} inliers)"
-        print(
-            f"{k:4d} {row['state']:6s} s{row['segment']}: {row['n_inliers']:4d}/{row['n_matches']:4d} "
-            f"inliers, map {row['map_size']:5d}, rot {row['rot_err_deg']:6.2f} deg, "
-            f"pos {row['pos_err_cm']:6.1f} cm  {note}"
-        )
+        run.step(k)
+    segments, log = run.segments, run.log
 
     if not segments:
         print(
@@ -461,7 +545,7 @@ def main():
                 seg.m,
                 K,
                 n_window=len(seg.m.keyframes),
-                **{**ba_args, "iters": tuple(bc["global_iters"])},
+                **{**run.ba_args, "iters": tuple(bc["global_iters"])},
             )
             print(f"  global BA: {1000 * (time.perf_counter() - tic):.0f} ms, {ba}")
 
@@ -522,7 +606,7 @@ def main():
         point_first_frame=np.array([r[0] for r in info], dtype=int),
         point_n_obs=np.array([r[1] for r in info], dtype=int),
         point_angle_deg=np.array([r[2] for r in info]),
-        scale=np.array([seg.s for seg in segments]),
+        scale=np.array([seg.metres_per_unit for seg in segments]),
         seg_start=np.array([seg.start for seg in segments]),
         start=start,
     )
@@ -532,16 +616,14 @@ def main():
         suffix = f"_seg{i}" if i else ""
         X = np.array([p.X for p in seg.m.points.values()]).reshape(-1, 3).T
         C_kf = np.array([kf.centre for kf in seg.m.keyframes])
-        with_gt = [
-            (k, R, t) for k, R, t in seg.traj if gt_pose(seg.start, k) is not None
-        ]
+        s = seg.metres_per_unit
+        gt = [(k, R, t, run.gt_pose(seg.start, k)) for k, R, t in seg.traj]
+        with_gt = [(R, t, g) for _, R, t, g in gt if g is not None]
         if with_gt:
-            C_est = np.array([-R.T @ t for _, R, t in with_gt])
-            C_gt = np.array(
-                [-R.T @ t for R, t in (gt_pose(seg.start, k) for k, _, _ in with_gt)]
-            )
-            plot_trajectory(C_est, C_gt, C_kf, seg.s, out / f"trajectory{suffix}.png")
-        plot_map(X, C_kf, seg.s, out / f"map_3d{suffix}.png")
+            C_est = np.array([-R.T @ t for R, t, _ in with_gt])
+            C_gt = np.array([-R_g.T @ t_g for _, _, (R_g, t_g) in with_gt])
+            plot_trajectory(C_est, C_gt, C_kf, s, out / f"trajectory{suffix}.png")
+        plot_map(X, C_kf, s, out / f"map_3d{suffix}.png")
     print(f"Plots, log and map written to {out}")
 
 

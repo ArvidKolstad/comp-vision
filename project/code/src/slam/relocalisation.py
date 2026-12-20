@@ -14,7 +14,7 @@ The map is only read here. Ranking + verification is also the loop detection ste
 import numpy as np
 
 from slam.features import match_descriptors
-from slam.tracking import track_frame
+from slam.tracking import empty_result, track_frame
 
 
 def rank_keyframes(m, desc, ratio=0.8, mutual=True):
@@ -67,9 +67,7 @@ def relocalise(m, kp_px, desc, K, n_candidates=3, min_inliers=50, tracking=None,
         if best is None or (res["success"], res["n_inliers"]) > (best["success"], best["n_inliers"]):
             best = res
     if best is None:
-        best = {"success": False, "R": None, "t": None, "matches": np.zeros((0, 2), dtype=int),
-                "n_local": 0, "n_matches": 0, "n_inliers": 0, "inlier_ratio": 0.0,
-                "err_px_before": np.nan, "err_px_after": np.nan, "lm_iter": 0}
+        best = empty_result()
     if not best["success"]:
         best.update(ref_kf=None, reason="no candidate" if not candidates else "not verified")
     best["candidates"] = candidates
