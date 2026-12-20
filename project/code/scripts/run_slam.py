@@ -538,7 +538,7 @@ def point_info(seg):
             kfs[min(p.observations)].frame,
             len(p.observations),
             max_triangulation_angle(
-                p.X, np.array([kfs[k].centre for k in p.observations])
+                p.X, np.array([kfs[kf_id].centre for kf_id in p.observations])
             ),
         )
         for p in seg.m.points.values()

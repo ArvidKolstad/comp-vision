@@ -239,8 +239,9 @@ def local_window(m, n_window):
     Returns lists of keyframe ids (free, fixed) and point ids.
     """
     free = [kf.id for kf in m.keyframes[-n_window:]]
-    pids = sorted({p for kf_id in free for p in m.keyframes[kf_id].point_ids if p >= 0})
-    fixed = sorted({k for p in pids for k in m.points[p].observations} - set(free))
+    pids = sorted({pid for kf_id in free for pid in m.keyframes[kf_id].point_ids if pid >= 0})
+    observers = {kf_id for pid in pids for kf_id in m.points[pid].observations}
+    fixed = sorted(observers - set(free))
     while len(fixed) < 2 and len(free) > 0:
         fixed.append(free.pop(0))
     return free, sorted(fixed), pids
@@ -271,27 +272,39 @@ def local_ba(m, K, n_window=10, huber_px=2.0, outlier_px=2.0, gross_factor=10.0,
     stats = {"n_free": len(free), "n_fixed": len(fixed), "n_points": len(pids)}
     if not free or not pids:
         return stats
-    kfs = free + fixed
-    cam_of = {kf_id: i for i, kf_id in enumerate(kfs)}
-    R = np.array([m.keyframes[k].R for k in kfs])
-    t = np.array([m.keyframes[k].t for k in kfs])
-    X = np.array([m.points[p].X for p in pids]).T
-    obs = [(cam_of[k], j, p, k, i) for j, p in enumerate(pids) for k, i in m.points[p].observations.items()]
-    cam = np.array([o[0] for o in obs])
-    pt = np.array([o[1] for o in obs])
-    kp = np.array([m.keyframes[o[3]].kp_px[:, o[4]] for o in obs]).T
-    x = np.linalg.inv(K) @ np.vstack([kp, np.ones(len(obs))])
+    # Two kinds of index meet here: kf_id / pid are ids in the map, while cam / pt are positions
+    # in this window's arrays (cam into R, t; pt into X), which bundle_adjust works with.
+    kf_ids = free + fixed  # free first: bundle_adjust refines cameras 0 .. n_free - 1
+    cam_of = {kf_id: c for c, kf_id in enumerate(kf_ids)}
+    R = np.array([m.keyframes[kf_id].R for kf_id in kf_ids])
+    t = np.array([m.keyframes[kf_id].t for kf_id in kf_ids])
+    X = np.array([m.points[pid].X for pid in pids]).T
+
+    # One entry per observation: point pids[pt] seen as keypoint obs_kp of keyframe obs_kf.
+    obs_pid, obs_kf, obs_kp, pt = [], [], [], []
+    for j, pid in enumerate(pids):
+        for kf_id, kp_idx in m.points[pid].observations.items():
+            obs_pid.append(pid)
+            obs_kf.append(kf_id)
+            obs_kp.append(kp_idx)
+            pt.append(j)
+    cam = np.array([cam_of[kf_id] for kf_id in obs_kf])
+    pt = np.array(pt)
+    kp = np.array([m.keyframes[kf_id].kp_px[:, i] for kf_id, i in zip(obs_kf, obs_kp)]).T
+    x = np.linalg.inv(K) @ np.vstack([kp, np.ones(len(pt))])  # normalised coordinates
     f, n_free = K[0, 0], len(free)
 
     def run(keep, max_iter, R, t, X):
-        """bundle_adjust on the kept observations and the points they see at least twice."""
+        """bundle_adjust on the kept observations and the points they see at least twice
+        (a point seen once has no depth constraint and makes its 3x3 block singular)."""
         n_seen = np.bincount(pt[keep], minlength=len(pids))
         keep = keep & (n_seen[pt] >= 2)
         used = np.flatnonzero(n_seen >= 2)
-        new_index = np.full(len(pids), -1)
-        new_index[used] = np.arange(len(used))
+        # bundle_adjust wants the points it gets numbered 0 .. len(used) - 1.
+        compact = np.full(len(pids), -1)
+        compact[used] = np.arange(len(used))
         R_f, t_f, X_u, log = bundle_adjust(R[:n_free], t[:n_free], X[:, used], R[n_free:], t[n_free:],
-                                           cam[keep], new_index[pt[keep]], x[:, keep], f, huber_px, max_iter)
+                                           cam[keep], compact[pt[keep]], x[:, keep], f, huber_px, max_iter)
         X = X.copy()
         X[:, used] = X_u
         return np.concatenate([R_f, R[n_free:]]), np.concatenate([t_f, t[n_free:]]), X, log
@@ -304,18 +317,19 @@ def local_ba(m, K, n_window=10, huber_px=2.0, outlier_px=2.0, gross_factor=10.0,
     keep &= observation_errors_px(R, t, X, cam, pt, x, f) <= outlier_px
     R, t, X, log2 = run(keep, iters[1], R, t, X)
 
-    for k in free:
-        m.keyframes[k].R, m.keyframes[k].t = R[cam_of[k]], t[cam_of[k]]
-    for j, p in enumerate(pids):
-        m.points[p].X = X[:, j]
-    for (_, _, p, k, _), ok in zip(obs, keep):
+    # Write back: free poses and all window points; then drop outlier links and weak points.
+    for kf_id in free:
+        m.keyframes[kf_id].R, m.keyframes[kf_id].t = R[cam_of[kf_id]], t[cam_of[kf_id]]
+    for j, pid in enumerate(pids):
+        m.points[pid].X = X[:, j]
+    for pid, kf_id, ok in zip(obs_pid, obs_kf, keep):
         if not ok:
-            m.remove_observation(p, k)
-    removed = [p for p in pids if len(m.points[p].observations) < 2]
-    for p in removed:
-        m.remove_point(p)
+            m.remove_observation(pid, kf_id)
+    removed = [pid for pid in pids if len(m.points[pid].observations) < 2]
+    for pid in removed:
+        m.remove_point(pid)
 
     err = observation_errors_px(R, t, X, cam[keep], pt[keep], x[:, keep], f)
-    stats.update(n_obs=len(obs), n_outliers=int(np.sum(~keep)), n_points_removed=len(removed),
+    stats.update(n_obs=len(pt), n_outliers=int(np.sum(~keep)), n_points_removed=len(removed),
                  err_px_after=float(np.median(err)), lm_iter=log1["n_iter"] + log2["n_iter"])
     return stats
