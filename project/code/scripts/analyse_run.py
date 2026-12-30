@@ -48,6 +48,7 @@ from slam.evaluation import (
     match_frames,
     median_scene_depth,
     predicted_depth_error,
+    top_view_basis,
 )
 from slam.io import (
     find_calibration,
@@ -173,23 +174,19 @@ def shade_areas(ax, ranges, colours, label=False):
             )
 
 
-def top_view(C_ref):
-    """Projection onto the reference path's two main directions (as evaluate.py), for top views."""
+def top_view(C_ref, R_ref):
+    """Projection for top views seen from above (slam.evaluation.top_view_basis, as evaluate.py)."""
     mean = C_ref.mean(axis=1, keepdims=True)
-    U = np.linalg.svd(C_ref - mean)[0][:, :2]
+    U = top_view_basis(C_ref, R_ref)
     return lambda X: U.T @ (X - mean)
 
 
-def scene_axes(C_ref, X_ref):
-    """(mean, U): U[:, :2] the path's main plane (top view), U[:, 2] 'up'. COLMAP's own up axis is
-    arbitrary; a walk is roughly level, so the normal of the path's plane is close to vertical.
-    Its sign is chosen so that most reference points lie below the cameras (floor and furniture
-    are seen more than the ceiling)."""
+def scene_axes(C_ref, R_ref):
+    """(mean, U): U[:, :2] the top view seen from above (as top_view), U[:, 2] = e1 x e2 'up'.
+    COLMAP's own up axis is arbitrary; slam.evaluation.top_view_basis takes it from the cameras."""
     mean = C_ref.mean(axis=1, keepdims=True)
-    U = np.linalg.svd(C_ref - mean)[0]
-    if np.median(U[:, 2] @ (X_ref - mean)) > 0:
-        U[:, 2] = -U[:, 2]
-    return mean, U
+    E = top_view_basis(C_ref, R_ref)
+    return mean, np.column_stack([E, np.cross(E[:, 0], E[:, 1])])
 
 
 def main():
@@ -370,7 +367,7 @@ def main():
     plot_areas(
         log, labels, ate_err / depth_ref, losses, ranges, colours, out / "areas.png"
     )
-    proj = top_view(C_ref)
+    proj = top_view(C_ref, R_ref)
     plot_trajectory(
         aligned, C_ref, proj, depth_ref, colours, ranges, out / "trajectory.png"
     )
@@ -382,7 +379,7 @@ def main():
         X_est,
         acc["d"],
         tau,
-        scene_axes(C_ref, X_ref),
+        scene_axes(C_ref, R_ref),
         C_ref,
         cell,
         min_pts,

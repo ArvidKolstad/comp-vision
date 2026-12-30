@@ -148,6 +148,25 @@ def loop_gap(C):
     return np.linalg.norm(C[:, -1] - C[:, 0])
 
 
+def top_view_basis(C, R):
+    """Two horizontal axes (e1, e2) for a top view of the path C (3, n), seen from above.
+
+    The world axes of COLMAP are arbitrary, so the view direction comes from the path: n is the
+    direction in which C varies least (third left singular vector of the centred C), close to
+    vertical for a roughly level walk or flight. Singular vectors have no fixed sign, so 'up'
+    comes from the cameras: the image y-axis points down, and in world coordinates it is
+    R_i^T [0, 1, 0]^T, the second row of R_i (x_cam = R X + t):
+        down = mean_i R_i^T [0, 1, 0]^T,   n flipped so that n . down < 0   (n points up)
+        e1 = first singular vector (longest extent),   e2 = n x e1
+    (e1, e2, n) is right-handed, so plotting (e1 . X, e2 . X) looks down from above and is never a
+    mirror image. R: (n, 3, 3) world-to-camera rotations of the same frames. Returns (3, 2) [e1 e2].
+    """
+    U = np.linalg.svd(C - C.mean(axis=1, keepdims=True))[0]
+    down = R[:, 1, :].mean(axis=0)
+    n = -U[:, 2] if U[:, 2] @ down > 0 else U[:, 2]
+    return np.column_stack([U[:, 0], np.cross(n, U[:, 0])])
+
+
 # Point clouds (M4). Our points are first moved into the reference frame with the Sim(3) of the
 # trajectory alignment (ate), so a wrong trajectory shows up in the cloud error too.
 

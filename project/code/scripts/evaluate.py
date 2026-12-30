@@ -36,6 +36,7 @@ from slam.evaluation import (
     loop_gap,
     match_frames,
     rpe,
+    top_view_basis,
 )
 from slam.io import load_tum_trajectory
 
@@ -75,12 +76,13 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def plot_trajectory(C_ref, aligned, units, title, path):
+def plot_trajectory(C_ref, R_ref, aligned, units, title, path):
     """Both paths seen from above, each estimate segment aligned on its own. The reference's 'up'
-    axis is arbitrary (COLMAP picks its own), so look along the direction in which the reference
-    path varies least (its third principal axis). aligned: list of (segment id, (3, N) centres)."""
+    axis is arbitrary (COLMAP picks its own), so the view comes from the reference path and its
+    cameras (slam.evaluation.top_view_basis). R_ref: rotations of the frames in C_ref.
+    aligned: list of (segment id, (3, N) centres)."""
     mean = C_ref.mean(axis=1, keepdims=True)
-    U = np.linalg.svd(C_ref - mean)[0][:, :2]
+    U = top_view_basis(C_ref, R_ref)
     ref = U.T @ (C_ref - mean)
     fig, ax = plt.subplots(figsize=(7, 6))
     ax.plot(*ref, color=REF_COLOUR, lw=1.5, label="reference")
@@ -323,6 +325,7 @@ def main():
     )
     plot_trajectory(
         camera_centres(R_ref[ir], t_ref[ir]),
+        R_ref[ir],
         [(r["segment"], r["a"]["C_aligned"]) for r in results],
         units,
         name,
