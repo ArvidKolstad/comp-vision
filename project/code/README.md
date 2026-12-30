@@ -51,6 +51,10 @@ uv run python scripts/view_segments.py --seq kitchen
 # 4. SLAM                                                 -> results/run_slam/kitchen/ (or --out)
 uv run python scripts/run_slam.py --seq kitchen --out results/kitchen/ba_local
 
+# 4b. Optional: fuse map segments that see the same place -> map_fused.npz, fusion.yaml in the run
+#     folder (map.npz stays unfused; E1-E4 use map.npz)
+uv run python scripts/fuse_segments.py --run results/kitchen/ba_local --seq kitchen
+
 # 5. COLMAP reference (independent of step 4)             -> results/colmap/kitchen/
 uv run python scripts/run_colmap_reference.py --seq kitchen
 

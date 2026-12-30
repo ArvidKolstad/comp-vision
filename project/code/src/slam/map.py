@@ -7,7 +7,9 @@ mapping go keypoint -> point, bundle adjustment and loop closure go point -> key
 Poses are world-to-camera, x_cam = R X + t, and the world frame is the camera of keyframe 0.
 """
 
-from dataclasses import dataclass, field
+import copy
+import pickle
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -97,6 +99,23 @@ class Map:
         for kf_id, kp_idx in self.points.pop(pid).observations.items():
             self.keyframes[kf_id].point_ids[kp_idx] = -1
 
+    def merge_points(self, keep, drop):
+        """Map points keep and drop are the same scene point (e.g. found again after a merge of two
+        map segments): keep takes over drop's observations, and drop is deleted.
+
+        A keyframe that already sees keep at another keypoint keeps that link, and drop's
+        keypoint there becomes free (-1): a point appears once per keyframe. keep's X is kept
+        (bundle adjustment refines it from all observations); its descriptor follows the newest
+        keyframe as in add_observation.
+        """
+        if keep == drop:
+            raise ValueError("cannot merge a point with itself")
+        observations = self.points[drop].observations.copy()
+        self.remove_point(drop)  # frees drop's keypoints
+        for kf_id, kp_idx in observations.items():
+            if kf_id not in self.points[keep].observations:
+                self.add_observation(keep, kf_id, kp_idx)
+
     def covisible_keyframes(self, kf_id, n):
         """Keyframe kf_id and the n - 1 keyframes that look at the same part of the scene.
 
@@ -150,3 +169,36 @@ def map_from_initialisation(
     for X, (i, j) in zip(result["X"][:3].T, pairs[result["idx"]]):
         m.add_point(X, [(ka, i), (kb, j)])
     return m
+
+
+def save_segment_maps(path, segments, features_cfg):
+    """Pickle the map segments of a run (for scripts/fuse_segments.py), without each keyframe's
+    keypoints and descriptors: those are ~1 MB per keyframe and are exactly the cached features
+    of its video frame, so load_segment_maps reloads them from the feature cache.
+
+    segments     : list of dicts, one per segment (run_slam's Segment fields), 'm' its Map
+    features_cfg : the config used to detect the features, so the reload can check it is the same
+    """
+    light = []
+    for seg in segments:
+        m = copy.copy(seg["m"])  # shares the points; only the keyframe list is replaced
+        m.keyframes = [replace(kf, kp_px=None, desc=None) for kf in m.keyframes]
+        light.append({**seg, "m": m})
+    with open(path, "wb") as f:
+        pickle.dump({"features": features_cfg, "segments": light}, f)
+
+
+def load_segment_maps(path, features_cfg, features):
+    """The segments saved by save_segment_maps, with every keyframe's keypoints and descriptors
+    reloaded by features(frame) -> (kp_px, desc). Refuses features_cfg different from the one
+    saved: other features would not match the keyframes' point_ids. Returns a list of dicts."""
+    with open(path, "rb") as f:
+        saved = pickle.load(f)
+    if saved["features"] != features_cfg:
+        raise ValueError(f"{path} was saved with features {saved['features']}, not {features_cfg}")
+    for seg in saved["segments"]:
+        for kf in seg["m"].keyframes:
+            kf.kp_px, kf.desc = features(kf.frame)
+            if len(kf.point_ids) != kf.kp_px.shape[1]:
+                raise ValueError(f"keyframe {kf.id} (frame {kf.frame}): cached features differ")
+    return saved["segments"]

@@ -205,12 +205,18 @@ def main():
     parser.add_argument(
         "--final", action="store_true", help="final (BA-refined) trajectory"
     )
-    parser.add_argument("--out", type=Path, help="default: <run>/analysis")
+    parser.add_argument(
+        "--map", default="map.npz", help="map file in --run (map_fused.npz after fusion)"
+    )
+    parser.add_argument(
+        "--out", type=Path, help="default: <run>/analysis (analysis_map_fused for map_fused.npz)"
+    )
     parser.add_argument("--config", default="config/default.yaml")
     args = parser.parse_args()
 
     ec = yaml.safe_load((ROOT / args.config).read_text())["evaluation"]
-    out = args.out or args.run / "analysis"
+    # map_fused.npz -> analysis_map_fused/, so the unfused analysis is not overwritten
+    out = args.out or args.run / ("analysis" if args.map == "map.npz" else f"analysis_{Path(args.map).stem}")
     out.mkdir(parents=True, exist_ok=True)
     seq_dir = ROOT / "data" / args.seq
     f = load_calibration(ROOT / find_calibration(seq_dir, "data/calib/tum_fr3.yaml"))[
@@ -218,7 +224,7 @@ def main():
     ][0, 0]
     ranges = load_segments(seq_dir)
     n_video = len(load_sequence(seq_dir))
-    est = np.load(args.run / "map.npz")
+    est = np.load(args.run / args.map)
     log = read_log(args.run / "log.csv")
     f_ref, R_ref, t_ref, X_ref = load_reference(args.ref)
     C_ref = camera_centres(R_ref, t_ref)

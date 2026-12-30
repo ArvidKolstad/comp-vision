@@ -15,7 +15,8 @@ Tracking loss (step 8), per frame:
   search    each frame tries relocalisation first, then a new init pair (reference frame, this
             frame), with the same InitSearch as the first init;
   init      a pair was accepted: a new segment starts, a new map with its own world frame and scale.
-Older segments are kept but not tracked against again (merging them would be loop closure, E6).
+Older segments are kept but not tracked against again; scripts/fuse_segments.py can join them
+afterwards where they see the same place.
 With ba.mode local, local bundle adjustment refines the newest keyframes and their points after
 every new keyframe; local+global also adjusts all keyframes of each segment once at the end.
 map.npz holds two trajectories: frames/R/t as tracked (what a live system knew at that moment),
@@ -24,8 +25,9 @@ and final_R/final_t, each frame re-attached to its reference keyframe's final, B
 (world frame) each frame, keyframe and point belongs to.
 Per point also: point_first_frame (frame of the keyframe that created it), point_n_obs and
 point_angle_deg (largest triangulation angle), for the point-cloud analysis (scripts/analyse_run.py).
-Writes results/run_slam/<seq>/ (or --out): log.csv, diagnostics.png, map.npz, and per segment i
-trajectory.png / map_3d.png (suffix _seg<i> for i > 0).
+Writes results/run_slam/<seq>/ (or --out): log.csv, diagnostics.png, map.npz, segments.pkl (the
+full maps, for scripts/fuse_segments.py), and per segment i trajectory.png / map_3d.png (suffix
+_seg<i> for i > 0).
 """
 
 import argparse
@@ -53,7 +55,7 @@ from slam.io import (
     load_groundtruth_index,
     load_sequence,
 )
-from slam.map import Map, map_from_initialisation
+from slam.map import Map, map_from_initialisation, save_segment_maps
 from slam.mapping import insert_keyframe, need_keyframe
 from slam.relocalisation import relocalise
 from slam.tracking import empty_result, track_frame
@@ -669,6 +671,8 @@ def main():
     write_log(run.log, out / "log.csv")
     run.finish()
     save_map_npz(run.segments, start, out / "map.npz")
+    # The full maps, for fusing the segments afterwards (scripts/fuse_segments.py).
+    save_segment_maps(out / "segments.pkl", [vars(seg) for seg in run.segments], cfg["features"])
     save_plots(run, cfg["tracking"]["min_inliers"], out)
     print(f"Plots, log and map written to {out}")
 

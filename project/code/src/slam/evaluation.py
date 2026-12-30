@@ -66,6 +66,54 @@ def apply_sim3(s, R, t, X):
     return s * R @ X + t[:, None]
 
 
+def umeyama_ransac(X, Y, thr, iters=1000, conf=0.999, seed=0, residual_fn=None):
+    """Similarity transform (s, R, t) with Y ~ s R X + t from point pairs that include wrong matches.
+
+    RANSAC (Fischler & Bolles 1981) around umeyama: fit 3 random pairs (the minimum; 3 points not
+    on a line fix R, t and s), count the pairs whose residual is below thr, keep the sample with
+    the most inliers, then refit on all of them and classify again with that fit. The residual
+    is the 3D distance |Y_i - (s R X_i + t)| by default; residual_fn(s, R, t) -> (n,) replaces
+    it, e.g. with reprojection errors in pixels (fair to far points, whose depth is uncertain).
+    The number of samples adapts to the best inlier ratio w found so far (Hartley & Zisserman
+    2004, sec. 4.7), capped at iters:
+        N = log(1 - conf) / log(1 - w^3)
+    Samples with the points (almost) on a line, or a negative scale, are skipped.
+
+    X, Y : (3, n) corresponding points, n >= 3, e.g. the same map points in two map segments.
+    thr  : inlier threshold in the residual's units: for the 3D distance in Y's units (map units
+           are arbitrary: pass a fraction of the scene depth), in pixels for reprojection errors.
+    Returns (s, R, t, inliers) with inliers (n,) bool for the returned fit; (None, None, None,
+    all False) if no sample works. The caller decides whether enough pairs are inliers.
+    """
+    if residual_fn is None:
+        residual_fn = lambda s, R, t: np.linalg.norm(Y - apply_sim3(s, R, t, X), axis=0)
+    rng = np.random.default_rng(seed)  # fixed seed: the same input gives the same result
+    n = X.shape[1]
+    best = np.zeros(n, dtype=bool)
+    n_samples, i = iters, 0
+    while i < min(n_samples, iters):
+        i += 1
+        idx = rng.choice(n, 3, replace=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # umeyama warns on points on a line: skip the sample
+            try:
+                s, R, t = umeyama(X[:, idx], Y[:, idx])
+            except UserWarning:
+                continue
+        if s <= 0:
+            continue
+        inliers = residual_fn(s, R, t) < thr
+        if inliers.sum() > best.sum():
+            best = inliers
+            w = best.mean()
+            n_samples = 0 if w == 1 else np.log(1 - conf) / np.log(1 - w**3)
+    if best.sum() < 3:
+        return None, None, None, best
+    s, R, t = umeyama(X[:, best], Y[:, best])
+    inliers = residual_fn(s, R, t) < thr
+    return s, R, t, inliers
+
+
 def match_frames(frames_a, frames_b):
     """Indices (ia, ib) of the frame ids that both trajectories have, so frames_a[ia] == frames_b[ib].
 

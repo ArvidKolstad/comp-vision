@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from slam.initialisation import try_initialise
-from slam.map import Map, map_from_initialisation
+from slam.map import Map, load_segment_maps, map_from_initialisation, save_segment_maps
 from synthetic import make_scene
 
 
@@ -121,3 +121,56 @@ def test_remove_observation_unlinks_both_sides_and_updates_descriptor():
     assert m.keyframes[2].point_ids[3] == -1 and 2 not in m.points[pid].observations
     assert np.array_equal(m.points[pid].desc, m.keyframes[1].desc[2])   # now keyframe 1's
     assert links_consistent(m)
+
+
+def three_keyframes():
+    m = Map()
+    rng = np.random.default_rng(0)
+    for k in range(3):
+        m.add_keyframe(k, np.eye(3), np.zeros(3), np.zeros((2, 5)), rng.random((5, 128)))
+    return m
+
+
+def test_merge_points_moves_observations_and_keeps_position():
+    m = three_keyframes()
+    keep = m.add_point([0.0, 0.0, 5.0], [(0, 1)])
+    drop = m.add_point([0.1, 0.0, 5.2], [(1, 2), (2, 3)])
+    m.merge_points(keep, drop)
+    assert drop not in m.points and m.points[keep].observations == {0: 1, 1: 2, 2: 3}
+    assert m.keyframes[2].point_ids[3] == keep
+    assert np.allclose(m.points[keep].X, [0.0, 0.0, 5.0])
+    assert np.array_equal(m.points[keep].desc, m.keyframes[2].desc[3])   # newest keyframe
+    assert links_consistent(m)
+
+
+def test_merge_points_conflict_keeps_existing_link_and_frees_keypoint():
+    m = three_keyframes()
+    keep = m.add_point([0.0, 0.0, 5.0], [(0, 1)])
+    drop = m.add_point([0.0, 0.0, 5.0], [(0, 3), (1, 2)])   # keyframe 0 sees both points
+    m.merge_points(keep, drop)
+    assert m.points[keep].observations == {0: 1, 1: 2}
+    assert m.keyframes[0].point_ids[3] == -1               # drop's keypoint is free again
+    assert links_consistent(m)
+
+
+def test_merge_points_with_itself_raises():
+    m = three_keyframes()
+    p = m.add_point([0.0, 0.0, 5.0], [(0, 1)])
+    with pytest.raises(ValueError):
+        m.merge_points(p, p)
+
+
+def test_segment_maps_round_trip_reloads_features(tmp_path):
+    m = three_keyframes()
+    feats = {kf.frame: (kf.kp_px, kf.desc) for kf in m.keyframes}  # stands in for the feature cache
+    p = m.add_point([0.0, 0.0, 5.0], [(0, 1), (2, 3)])
+    seg = {"m": m, "start": 0, "traj": [(0, np.eye(3), np.zeros(3))]}
+    save_segment_maps(tmp_path / "s.pkl", [seg], {"n_features": 5})
+    assert m.keyframes[0].desc is not None  # the saved copy is stripped, not the map itself
+    (back,) = load_segment_maps(tmp_path / "s.pkl", {"n_features": 5}, lambda k: feats[k])
+    assert back["start"] == 0 and back["m"].points[p].observations == {0: 1, 2: 3}
+    for a, b in zip(back["m"].keyframes, m.keyframes):
+        assert np.array_equal(a.desc, b.desc) and np.array_equal(a.point_ids, b.point_ids)
+    assert links_consistent(back["m"])
+    with pytest.raises(ValueError):
+        load_segment_maps(tmp_path / "s.pkl", {"n_features": 9}, lambda k: feats[k])

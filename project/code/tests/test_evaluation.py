@@ -25,6 +25,7 @@ from slam.evaluation import (
     rotation_error_deg,
     rpe,
     umeyama,
+    umeyama_ransac,
 )
 from slam.geometry import pflat, triangulate_dlt
 from slam.io import associate, load_colmap_trajectory, load_tum_groundtruth, load_tum_trajectory
@@ -123,6 +124,66 @@ def test_umeyama_warns_on_straight_line():
     X = np.outer([1.0, 2.0, 0.5], np.linspace(0, 1, 20))
     with pytest.warns(UserWarning, match="line"):
         umeyama(X, 2 * X)
+
+
+def corrupted_pairs(n, outlier_ratio, noise, seed):
+    """(X, Y, s, R, t, is_inlier): map points X (a 4 x 3 x 2 room), Y = s R X + t with noise
+    (in Y's units), and a share of the pairs replaced by random points of the room (wrong matches)."""
+    rng = np.random.default_rng(seed)
+    s, R, t = known_sim3(seed)
+    X = rng.uniform([-2, -1.5, 0], [2, 1.5, 2], (n, 3)).T
+    Y = apply_sim3(s, R, t, X) + rng.normal(0, noise, X.shape)
+    is_inlier = rng.random(n) >= outlier_ratio
+    wrong = rng.uniform([-2, -1.5, 0], [2, 1.5, 2], (n, 3)).T
+    Y[:, ~is_inlier] = apply_sim3(s, R, t, wrong[:, ~is_inlier])
+    return X, Y, s, R, t, is_inlier
+
+
+def test_umeyama_ransac_exact_with_half_outliers():
+    X, Y, s, R, t, is_inlier = corrupted_pairs(200, 0.5, 0.0, seed=3)
+    s_hat, R_hat, t_hat, inliers = umeyama_ransac(X, Y, thr=1e-6 * s)
+    assert np.isclose(s_hat, s) and np.allclose(R_hat, R) and np.allclose(t_hat, t)
+    assert np.array_equal(inliers, is_inlier)
+
+
+def test_umeyama_ransac_with_noise_and_outliers():
+    # Noise sigma 0.01 and threshold 3 sigma, both in Y's units; 30 % wrong matches.
+    X, Y, s, R, t, is_inlier = corrupted_pairs(300, 0.3, 0.01, seed=4)
+    s_hat, R_hat, t_hat, inliers = umeyama_ransac(X, Y, thr=0.03)
+    assert abs(s_hat / s - 1) < 0.01 and rotation_error_deg(R_hat, R) < 0.5
+    assert np.mean(inliers[is_inlier]) > 0.95       # true pairs kept
+    # Wrong matches are rejected, except those that land near the true point by chance.
+    far = np.linalg.norm(Y - apply_sim3(s, R, t, X), axis=0) > 0.1
+    assert not np.any(inliers & far)
+    # Plain umeyama on the same pairs is pulled off by the wrong matches.
+    assert rotation_error_deg(umeyama(X, Y)[1], R) > rotation_error_deg(R_hat, R)
+
+
+def test_umeyama_ransac_same_seed_same_result():
+    X, Y, *_ = corrupted_pairs(100, 0.6, 0.01, seed=5)
+    a, b = umeyama_ransac(X, Y, thr=0.05, seed=7), umeyama_ransac(X, Y, thr=0.05, seed=7)
+    assert a[0] == b[0] and np.array_equal(a[3], b[3])
+
+
+def test_umeyama_ransac_residual_fn_replaces_distance():
+    # Noise grows with depth, as for triangulated points (sigma ~ Z^2). A fixed 3D threshold
+    # rejects the far true pairs; a residual in units of the expected noise keeps them (what a
+    # reprojection error in pixels does in merging).
+    rng = np.random.default_rng(6)
+    s, R, t = known_sim3(6)
+    X = rng.uniform([-1, -1, 1], [1, 1, 8], (300, 3)).T  # depth Z = X[2] from 1 to 8
+    sigma = 0.002 * X[2] ** 2 * s  # in Y's units
+    Y = apply_sim3(s, R, t, X) + rng.normal(0, 1, X.shape) * sigma
+    is_inlier = np.arange(300) >= 60  # the first 20 % are wrong matches
+    Y[:, ~is_inlier] = apply_sim3(s, R, t, rng.uniform([-1, -1, 1], [1, 1, 8], (60, 3)).T)
+    far = X[2] > 5
+
+    *_, fixed = umeyama_ransac(X, Y, thr=3 * 0.002 * 2**2 * s)  # 3 sigma at depth 2
+    noise_units = lambda s_, R_, t_: np.linalg.norm(Y - apply_sim3(s_, R_, t_, X), axis=0) / sigma
+    *_, scaled = umeyama_ransac(X, Y, thr=4.0, residual_fn=noise_units)  # chi2(3) 99.9 % ~ 4^2
+    assert fixed[is_inlier & far].mean() < 0.5
+    assert scaled[is_inlier & far].mean() > 0.9
+    assert scaled[~is_inlier].mean() < 0.05
 
 
 def make_trajectory(n=90, seed=0):
