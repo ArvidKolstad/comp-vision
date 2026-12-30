@@ -172,17 +172,19 @@ def map_from_initialisation(
 
 
 def save_segment_maps(path, segments, features_cfg):
-    """Pickle the map segments of a run (for scripts/fuse_segments.py), without each keyframe's
-    keypoints and descriptors: those are ~1 MB per keyframe and are exactly the cached features
-    of its video frame, so load_segment_maps reloads them from the feature cache.
+    """Pickle the map segments of a run (for scripts/fuse_segments.py), without descriptors and
+    keypoints: a keyframe's (~1 MB) are exactly the cached features of its video frame, and a
+    point's descriptor is always that of its newest keyframe (add_observation), so
+    load_segment_maps rebuilds both.
 
     segments     : list of dicts, one per segment (run_slam's Segment fields), 'm' its Map
     features_cfg : the config used to detect the features, so the reload can check it is the same
     """
     light = []
     for seg in segments:
-        m = copy.copy(seg["m"])  # shares the points; only the keyframe list is replaced
+        m = copy.copy(seg["m"])  # the saved map gets stripped copies; the run's map is unchanged
         m.keyframes = [replace(kf, kp_px=None, desc=None) for kf in m.keyframes]
+        m.points = {pid: replace(p, desc=None) for pid, p in m.points.items()}
         light.append({**seg, "m": m})
     with open(path, "wb") as f:
         pickle.dump({"features": features_cfg, "segments": light}, f)
@@ -190,8 +192,9 @@ def save_segment_maps(path, segments, features_cfg):
 
 def load_segment_maps(path, features_cfg, features):
     """The segments saved by save_segment_maps, with every keyframe's keypoints and descriptors
-    reloaded by features(frame) -> (kp_px, desc). Refuses features_cfg different from the one
-    saved: other features would not match the keyframes' point_ids. Returns a list of dicts."""
+    reloaded by features(frame) -> (kp_px, desc), and every point's descriptor taken from its
+    newest keyframe again. Refuses features_cfg different from the one saved: other features
+    would not match the keyframes' point_ids. Returns a list of dicts."""
     with open(path, "rb") as f:
         saved = pickle.load(f)
     if saved["features"] != features_cfg:
@@ -201,4 +204,7 @@ def load_segment_maps(path, features_cfg, features):
             kf.kp_px, kf.desc = features(kf.frame)
             if len(kf.point_ids) != kf.kp_px.shape[1]:
                 raise ValueError(f"keyframe {kf.id} (frame {kf.frame}): cached features differ")
+        for p in seg["m"].points.values():
+            newest = max(p.observations)
+            p.desc = seg["m"].keyframes[newest].desc[p.observations[newest]]
     return saved["segments"]

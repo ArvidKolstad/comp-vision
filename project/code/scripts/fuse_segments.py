@@ -100,7 +100,8 @@ def main():
             res = estimate_sim3(target.m, seg.m, overlap, K, thr_px=fc["thr_px"],
                                 min_pairs=fc["min_pairs"], min_keyframes=fc["min_keyframes"],
                                 seed=fc["seed"])
-            attempts.append(attempt_row(j, sources[g], overlap, res, time.perf_counter() - tic))
+            # a copy: sources[g] grows when later segments join, the attempt shows the target at the time
+            attempts.append(attempt_row(j, list(sources[g]), overlap, res, time.perf_counter() - tic))
             print(attempts[-1])
             if res["success"] and (best is None or res["inliers"].sum() > best[1]["inliers"].sum()):
                 best = (g, res)
@@ -124,7 +125,7 @@ def main():
         stats = local_ba(seg.m, K, n_window=len(seg.m.keyframes), huber_px=bc["huber_px"],
                          outlier_px=bc["outlier_px"], gross_factor=bc["gross_factor"],
                          iters=tuple(bc["global_iters"]))
-        ba.append({"sources": sources[g], "seconds": round(time.perf_counter() - tic, 1),
+        ba.append({"sources": list(sources[g]), "seconds": round(time.perf_counter() - tic, 1),
                    **{k: None if v is None else float(v) for k, v in stats.items()}})
         print(f"global BA of {sources[g]}: {ba[-1]}")
 
@@ -132,7 +133,7 @@ def main():
     summary = {
         "settings": fc,
         "segments_before": len(segments),
-        "fused_maps": sources,
+        "fused_maps": [list(src) for src in sources],  # copies: no YAML aliases
         "points_before": points_before,
         "points_after": sum(len(s.m.points) for s in fused),
         "attempts": attempts,

@@ -171,6 +171,8 @@ def test_segment_maps_round_trip_reloads_features(tmp_path):
     assert back["start"] == 0 and back["m"].points[p].observations == {0: 1, 2: 3}
     for a, b in zip(back["m"].keyframes, m.keyframes):
         assert np.array_equal(a.desc, b.desc) and np.array_equal(a.point_ids, b.point_ids)
+    assert np.array_equal(back["m"].points[p].desc, m.points[p].desc)  # rebuilt from keyframe 2
+    assert m.points[p].desc is not None  # the run's own map keeps its descriptors
     assert links_consistent(back["m"])
     with pytest.raises(ValueError):
         load_segment_maps(tmp_path / "s.pkl", {"n_features": 9}, lambda k: feats[k])
