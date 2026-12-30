@@ -68,7 +68,7 @@ def main():
     parser.add_argument("--full-dist", action="store_true",
                         help="estimate k1 k2 p1 p2 k3 instead of only k1 k2")
     parser.add_argument(
-        "--out", type=Path, default=ROOT / "data" / "calib" / "iphone16.yaml"
+        "--out", type=Path, default=ROOT / "data" / "calib" / "dji_neo2_1080p.yaml"
     )
     parser.add_argument(
         "--make-board", type=Path, help="only write the board image to this file"

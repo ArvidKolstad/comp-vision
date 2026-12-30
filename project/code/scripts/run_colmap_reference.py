@@ -22,16 +22,27 @@ import numpy as np
 import pycolmap
 import yaml
 
-from slam.io import (find_calibration, load_calibration, load_colmap_points, load_colmap_trajectory,
-                     load_sequence)
+from slam.io import (
+    find_calibration,
+    load_calibration,
+    load_colmap_points,
+    load_colmap_trajectory,
+    load_sequence,
+)
 
-ROOT = Path(__file__).resolve().parents[1]  # the code/ folder, wherever the script is run from
+ROOT = (
+    Path(__file__).resolve().parents[1]
+)  # the code/ folder, wherever the script is run from
 
 
 def main():
     parser = argparse.ArgumentParser(description="COLMAP reference reconstruction.")
-    parser.add_argument("--seq", required=True, help="folder name under the data folder")
-    parser.add_argument("--calib", help="default: data/<seq>/calib.yaml, else the TUM camera")
+    parser.add_argument(
+        "--seq", required=True, help="folder name under the data folder"
+    )
+    parser.add_argument(
+        "--calib", help="default: data/<seq>/calib.yaml, else the TUM camera"
+    )
     parser.add_argument("--config", default="config/default.yaml")
     parser.add_argument("--data-dir", default=ROOT / "data", type=Path)
     parser.add_argument("--out-dir", default=ROOT / "results" / "colmap", type=Path)
@@ -39,7 +50,9 @@ def main():
 
     cfg = yaml.safe_load((ROOT / args.config).read_text())["colmap"]
     seq_dir = args.data_dir / args.seq
-    K, _, _ = load_calibration(ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml")))
+    K, _, _ = load_calibration(
+        ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml"))
+    )
     out = args.out_dir / args.seq
     out.mkdir(parents=True, exist_ok=True)
     # COLMAP adds to an existing database and model folder, so start from scratch each run.
@@ -58,9 +71,17 @@ def main():
     tic = time.time()
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = "PINHOLE"
-    reader.camera_params = ",".join(str(v) for v in (K[0, 0], K[1, 1], K[0, 2], K[1, 2]))
-    pycolmap.extract_features(db, seq_dir, image_names=used, camera_mode=pycolmap.CameraMode.SINGLE,
-                              reader_options=reader, device=device)
+    reader.camera_params = ",".join(
+        str(v) for v in (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
+    )
+    pycolmap.extract_features(
+        db,
+        seq_dir,
+        image_names=used,
+        camera_mode=pycolmap.CameraMode.SINGLE,
+        reader_options=reader,
+        device=device,
+    )
     timings["extract_s"] = time.time() - tic
 
     # 2. Match image pairs; each pair is verified with RANSAC on E / F / H (COLMAP default).
@@ -73,8 +94,10 @@ def main():
     if cfg["matching"] == "sequential":
         pairing = pycolmap.SequentialPairingOptions()
         pairing.overlap = cfg["overlap"]
-        pairing.quadratic_overlap = True        # also match 2, 4, 8, ... steps ahead
-        pycolmap.match_sequential(db, matching_options=matching, pairing_options=pairing, device=device)
+        pairing.quadratic_overlap = True  # also match 2, 4, 8, ... steps ahead
+        pycolmap.match_sequential(
+            db, matching_options=matching, pairing_options=pairing, device=device
+        )
     else:
         pycolmap.match_exhaustive(db, matching_options=matching, device=device)
     timings["match_s"] = time.time() - tic
@@ -95,7 +118,9 @@ def main():
     best = max(models, key=lambda i: models[i].num_reg_images())
     frames, R, t = load_colmap_trajectory(out / "sparse" / str(best), names)
     np.savez(out / "trajectory.npz", frames=frames, R=R, t=t)
-    X, track, error = load_colmap_points(out / "sparse" / str(best))   # for point-cloud accuracy (M4)
+    X, track, error = load_colmap_points(
+        out / "sparse" / str(best)
+    )  # for point-cloud accuracy (M4)
     np.savez(out / "points.npz", X=X, track=track, error=error)
 
     n_placed = sum(rec.num_reg_images() for rec in models.values())
@@ -105,15 +130,22 @@ def main():
         "matching": cfg["matching"],
         "guided_matching": cfg["guided_matching"],
         "reference_model": best,
-        "models": {int(i): {"images": rec.num_reg_images(), "points": rec.num_points3D(),
-                            "mean_reproj_err_px": float(rec.compute_mean_reprojection_error())}
-                   for i, rec in models.items()},
+        "models": {
+            int(i): {
+                "images": rec.num_reg_images(),
+                "points": rec.num_points3D(),
+                "mean_reproj_err_px": float(rec.compute_mean_reprojection_error()),
+            }
+            for i, rec in models.items()
+        },
         "images_not_placed": len(used) - n_placed,
         **{k: round(v, 1) for k, v in timings.items()},
     }
     (out / "summary.yaml").write_text(yaml.safe_dump(summary, sort_keys=False))
     print(yaml.safe_dump(summary, sort_keys=False))
-    print(f"Reference: model {best}, {len(frames)}/{len(used)} images -> {out / 'trajectory.npz'}")
+    print(
+        f"Reference: model {best}, {len(frames)}/{len(used)} images -> {out / 'trajectory.npz'}"
+    )
 
 
 if __name__ == "__main__":
