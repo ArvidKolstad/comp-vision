@@ -1,15 +1,11 @@
-textured:
-  [
-    [91, 370],
-    [767, 869],
-    [1184, 1262],
-    [1394, 1536],
-    [1701, 2139],
-    [2338, 2480],
-    [3097, 3241],
-  ]
-low_texture: [[0, 90], [3242, 3382]]
-repetitive: [[503, 616], [870, 1077], [2140, 2337], [2481, 2676]]
-reflective: [[371, 502], [617, 766], [2677, 3096]]
-doorway: [[1078, 1183], [1537, 1700]]
-high_rotation: [[1263, 1393]]
+# Area types of flight_3, frame ranges inclusive. WRITTEN BY scripts/auto_labels.py:
+# edit segments_manual.yaml (doorway, corridor, reflective, repetitive) and re-run, not this file.
+# Per frame, first rule that applies: high_rotation (COLMAP rotation > 40 deg/s
+# for >= 0.5 s), the hand labels, low_texture (mean gradient < 30
+# for >= 0.5 s), textured.
+low_texture: [[0, 75], [1880, 1921], [2068, 2139], [3201, 3218], [3236, 3382]]
+textured: [[76, 370], [767, 869], [1227, 1256], [1365, 1508], [1701, 1879], [1922, 2067], [2338, 2468], [3097, 3200], [3219, 3235]]
+reflective: [[371, 502], [633, 766], [2677, 3071]]
+repetitive: [[503, 590], [870, 1077], [2140, 2337], [2496, 2676]]
+high_rotation: [[591, 632], [1185, 1226], [1257, 1364], [1509, 1536], [2469, 2495], [3072, 3096]]
+doorway: [[1078, 1184], [1537, 1700]]

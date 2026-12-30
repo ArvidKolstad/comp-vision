@@ -1,0 +1,6 @@
+# Hand labels of flight_2: what only the video shows. scripts/auto_labels.py adds high_rotation and
+# low_texture from measures and writes segments.yaml; edit this file, not that one.
+# doorway = the drone passes through a door frame into the next room (an open door in view, or a
+# spin past a door frame, is not a doorway). The pilot is in view at ~300-375 and ~3480-3650.
+doorway: [[670, 719], [1291, 1366], [1860, 1910], [2420, 2450], [2865, 2945], [3330, 3404]]   # 1860, 2420, 3330: Claude, low rotation; check in the video
+corridor: [[720, 1290]]   # long narrow corridor, flying along it (forward motion, walls close)

@@ -1,0 +1,10 @@
+# Area types of flight_2, frame ranges inclusive. WRITTEN BY scripts/auto_labels.py:
+# edit segments_manual.yaml (doorway, corridor, reflective, repetitive) and re-run, not this file.
+# Per frame, first rule that applies: high_rotation (COLMAP rotation > 40 deg/s
+# for >= 0.5 s), the hand labels, low_texture (mean gradient < 30
+# for >= 0.5 s), textured.
+textured: [[0, 152], [171, 669], [1367, 1859], [1911, 2046], [2068, 2134], [2156, 2419], [2451, 2543], [2604, 2636], [2652, 2864], [2946, 3047], [3150, 3329], [3405, 3452], [3480, 3650]]
+high_rotation: [[153, 170], [2544, 2603], [2637, 2651], [3048, 3149], [3453, 3479]]
+doorway: [[670, 719], [1291, 1366], [1860, 1910], [2420, 2450], [2865, 2945], [3330, 3404]]
+corridor: [[720, 1290]]
+low_texture: [[2047, 2067], [2135, 2155]]

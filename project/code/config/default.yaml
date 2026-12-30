@@ -64,6 +64,14 @@ ba: # bundle adjustment (src/slam/bundle_adjustment.py, local_ba)
 run: # main loop (scripts/run_slam.py)
   max_lost: 10 # after this many failed frames in a row (relocalisation failed too), search for a new init pair (init_search)
 
+labels: # area labels from measures + hand labels (scripts/auto_labels.py -> data/<seq>/segments.yaml)
+  rot_thr_deg_s: 40 # high_rotation above this COLMAP rotation speed (flight_3 hand labels: median 46)
+  texture_thr: 30 # low_texture below this mean gradient (flight_3 hand labels: low 4-26, textured >= 30)
+  min_run_s: 0.5 # shorter runs above / below a threshold are ignored (no flicker)
+  max_gap_frames: 6 # COLMAP pose pairs further apart (unregistered frames) give no rotation speed
+  texture_size: [480, 270] # frames are scaled to this before the gradient
+  texture_smooth: 9 # frames the gradient is averaged over
+
 evaluation: # comparing a trajectory with a reference (src/slam/evaluation.py)
   fps: 30 # frame rate of the video, turns seconds into frame steps
   rpe_window_s: 1.0 # RPE and scale ratio over windows of this length (proposal: per second)

@@ -1,0 +1,5 @@
+# Hand labels of flight_3 (user, 30 Dec): what only the video shows. scripts/auto_labels.py adds
+# high_rotation and low_texture from measures and writes segments.yaml; edit this file, not that one.
+repetitive: [[503, 616], [870, 1077], [2140, 2337], [2481, 2676]]
+reflective: [[371, 502], [617, 766], [2677, 3096]]
+doorway: [[1078, 1183], [1537, 1700]]

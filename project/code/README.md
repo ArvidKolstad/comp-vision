@@ -18,12 +18,13 @@ uv run pytest -q         # synthetic-scene tests, a few seconds
 ## Data layout
 
 ```
-data/calib/iphone16.yaml       K + distortion of the phone (scripts/calibrate.py)
+data/calib/dji_neo2_1080p.yaml K + distortion of the drone camera (scripts/calibrate.py)
 data/calib/tum_fr3.yaml        TUM camera (fallback when a sequence has no calib.yaml)
 data/<seq>/<seq>.mov           the video (git-ignored)
 data/<seq>/frames/, frames.txt undistorted frames + list   (scripts/extract_frames.py)
 data/<seq>/calib.yaml          K of the undistorted frames (written with the frames)
-data/<seq>/segments.yaml       area labels as frame ranges (by hand)
+data/<seq>/segments_manual.yaml hand labels: doorway, corridor, reflective, repetitive
+data/<seq>/segments.yaml       area labels per frame range (scripts/auto_labels.py, do not edit)
 data/<seq>/cache/              SIFT features per parameter set (automatic)
 ```
 
@@ -42,11 +43,10 @@ uv run python scripts/calibrate.py --video data/calib/checkerboard.mov --square-
 # 2. Video -> undistorted frames, frames.txt, calib.yaml
 uv run python scripts/extract_frames.py --video data/kitchen/kitchen.mov --seq kitchen
 
-# 3. Area labels by hand: write data/kitchen/segments.yaml, e.g.
-#       white_wall: [[340, 520]]
-#       doorway:    [[1200, 1290], [2650, 2730]]
-#    and check the borders with the viewer
-uv run python scripts/view_segments.py --seq kitchen
+# 3. Hand labels (what only the video shows): write data/kitchen/segments_manual.yaml, e.g.
+#       doorway:  [[1200, 1290], [2650, 2730]]   # passing through a door frame (not a spin past it)
+#       corridor: [[340, 520]]
+#    (reflective, repetitive likewise); high_rotation and low_texture are measured in step 5b
 
 # 4. SLAM                                                 -> results/run_slam/kitchen/ (or --out)
 uv run python scripts/run_slam.py --seq kitchen --out results/kitchen/ba_local
@@ -57,6 +57,11 @@ uv run python scripts/fuse_segments.py --run results/kitchen/ba_local --seq kitc
 
 # 5. COLMAP reference (independent of step 4)             -> results/colmap/kitchen/
 uv run python scripts/run_colmap_reference.py --seq kitchen
+
+# 5b. Area labels: hand labels + measures -> data/kitchen/segments.yaml, results/labels/kitchen.png
+#     high_rotation = COLMAP rotation > 40 deg/s, low_texture = mean image gradient < 30 (config labels:)
+uv run python scripts/auto_labels.py --seq kitchen
+uv run python scripts/view_segments.py --seq kitchen      # check the borders
 
 # 6. Trajectory metrics: ATE, RPE, scale ratio, drift, loop gap, per segment
 uv run python scripts/evaluate.py --est results/kitchen/ba_local/map.npz --final \
@@ -74,10 +79,12 @@ why it was rejected.
 
 | Script | Output | Read by |
 |---|---|---|
-| `calibrate.py` | `data/calib/iphone16.yaml` | `extract_frames.py` |
+| `calibrate.py` | `data/calib/dji_neo2_1080p.yaml` | `extract_frames.py` |
 | `extract_frames.py` | `data/<seq>/frames/`, `frames.txt`, `calib.yaml` | everything below |
 | `run_slam.py` | `log.csv` (one row per frame), `map.npz` (trajectories, keyframes, points), `diagnostics.png`, `trajectory*.png` (TUM only), `map_3d*.png` | `evaluate.py`, `analyse_run.py`, `plot_e3.py` |
-| `run_colmap_reference.py` | `trajectory.npz`, `points.npz`, `sparse/`, `summary.yaml` | `evaluate.py`, `analyse_run.py` |
+| `fuse_segments.py` | `map_fused.npz`, `fusion.yaml` (in the run folder) | `evaluate.py`, `analyse_run.py --map map_fused.npz` |
+| `run_colmap_reference.py` | `trajectory.npz`, `points.npz`, `sparse/`, `summary.yaml` | `evaluate.py`, `analyse_run.py`, `auto_labels.py` |
+| `auto_labels.py` | `data/<seq>/segments.yaml`, `results/labels/<seq>.png` | `analyse_run.py`, `view_segments.py` |
 | `evaluate.py` | `metrics.csv`, `per_frame.csv`, `per_window.csv`, `trajectory.png`, `errors.png` | report |
 | `analyse_run.py` | `metrics.yaml`, `per_area.csv`, figures, `.ply` clouds | report |
 

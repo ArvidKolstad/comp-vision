@@ -151,16 +151,17 @@ def load_colmap_points(model_dir):
     return X, track, error
 
 
-def load_segments(seq_dir):
-    """Area labels of a sequence from data/<seq>/segments.yaml, as (name, first, last) frame
-    ranges (inclusive) sorted by first frame; [] if the file does not exist.
+def load_segments(seq_dir, filename="segments.yaml"):
+    """Area labels of a sequence from data/<seq>/segments.yaml (or another file name, e.g. the hand
+    labels segments_manual.yaml), as (name, first, last) frame ranges (inclusive) sorted by first
+    frame; [] if the file does not exist.
 
     Format, one entry per area type, one range or a list of ranges:
         white_wall: [[0, 200], [1400, 1600]]
         repetitive: [1800, 2099]
     Ranges may not overlap: each frame belongs to at most one area (unlabelled = 'other').
     """
-    path = Path(seq_dir) / "segments.yaml"
+    path = Path(seq_dir) / filename
     if not path.exists():
         return []
     ranges = []

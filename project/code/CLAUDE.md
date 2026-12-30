@@ -136,10 +136,19 @@ Kept from an earlier plan; only do these if the core project is done and there i
   tiles, mirror/window; the drone sees itself in the mirror around frame 3000), `flight_1` (COLMAP
   itself splits it into ≥ 4 models), `flight_2`; `radomia_test1` (iPhone dry run, 18 Dec); TUM fr3
   sequences for development (ground truth). `flight_3_cut` = flight_3 run up to before the mirror.
-- Annotate frame ranges by area type in `data/<seq>/segments.yaml` so that metrics can be reported
-  per area type. Labels (one per frame, by the dominant content; `low_texture` = too little texture
-  left to track on): `textured` (control), `low_texture`, `repetitive`, `reflective`, `doorway`,
-  `high_rotation` (a motion label, kept on purpose); unlabelled = `other`. flight_3 is labelled.
+- Area labels per frame in `data/<seq>/segments.yaml`, so that metrics can be reported per area type.
+  **Written by `scripts/auto_labels.py`, not by hand** (30 Dec: by eye, a fast spin past a white door
+  looked like both a doorway and low texture). One label per frame, the first rule that applies:
+  1. `high_rotation`: COLMAP rotation speed > 40 °/s for ≥ 0.5 s (measured);
+  2. hand labels from `data/<seq>/segments_manual.yaml`, what only the video shows: `doorway`
+     (passing through a door frame into the next room; an open door in view or a spin past a door
+     frame is not one), `corridor` (flying along a long narrow corridor; kept apart from doorway),
+     `reflective`, `repetitive`;
+  3. `low_texture`: mean image gradient < 30 for ≥ 0.5 s (measured);
+  4. `textured` (control).
+  Thresholds in config `labels:`; plot of both measures in `results/labels/<seq>.png`. Labelled:
+  flight_3, flight_2 (three of its doorways still to check in the video). Thumbnails cannot tell a
+  spin from a doorway, so doorways come from watching the video.
 
 ---
 
@@ -293,7 +302,7 @@ code/
 │   └── default.yaml        # all thresholds and parameters
 ├── data/
 │   ├── calib/              # K, distortion
-│   └── <sequence>/         # video, extracted frames, segments.yaml
+│   └── <sequence>/         # extracted frames, calib.yaml, segments_manual.yaml, segments.yaml
 ├── src/slam/
 │   ├── io.py               # video/frame loading, undistortion
 │   ├── calibration.py      # checkerboard calibration (Zhang 2000 via OpenCV), board image
@@ -313,6 +322,7 @@ code/
 ├── scripts/                # run chain in README.md
 │   ├── calibrate.py
 │   ├── extract_frames.py   # video -> undistorted frames, frames.txt, calib.yaml
+│   ├── auto_labels.py      # area labels: hand labels + rotation speed / texture -> segments.yaml
 │   ├── view_segments.py    # step through a sequence with its area labels
 │   ├── init_demo.py        # M1: two-view initialisation on a TUM sequence + plots + ground-truth check
 │   ├── track_demo.py       # M2: tracking against a fixed initial map
