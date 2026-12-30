@@ -1,0 +1,7 @@
+# Area types of radomia_test1 (dry run, 18 Dec), frame ranges inclusive. DRAFT from contact
+# sheets every 50 frames: check the borders in the video. Unlabelled frames count as 'other'.
+plain_wall: [[0, 99], [1350, 1649]]      # hallway: green wall with niche; hallway walls, almost plain at 1550-1650
+doorway: [[100, 349], [1250, 1349], [1650, 1749]]   # front/hall doors and passing into the rooms
+textured: [[350, 949], [1050, 1249], [1750, 1849]]  # living room, dining room, sofa, tree
+window: [950, 1049]                      # bright backlit window with curtains
+repetitive: [1850, 2099]                 # lace tablecloth fills the view
