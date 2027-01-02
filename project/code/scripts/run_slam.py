@@ -25,9 +25,9 @@ and final_R/final_t, each frame re-attached to its reference keyframe's final, B
 (world frame) each frame, keyframe and point belongs to.
 Per point also: point_first_frame (frame of the keyframe that created it), point_n_obs and
 point_angle_deg (largest triangulation angle), for the point-cloud analysis (scripts/analyse_run.py).
-Writes results/run_slam/<seq>/ (or --out): log.csv, diagnostics.png, map.npz, segments.pkl (the
-full maps, for scripts/fuse_segments.py), and per segment i trajectory.png / map_3d.png (suffix
-_seg<i> for i > 0).
+Writes results/runs/<seq>/ba_<mode>/ (or --out): run.yaml (config, git commit, command, runtime),
+log.csv, diagnostics.png, map.npz, segments.pkl (the full maps, for scripts/fuse_segments.py),
+and per segment i trajectory.png / map_3d.png (suffix _seg<i> for i > 0).
 """
 
 import argparse
@@ -54,6 +54,7 @@ from slam.io import (
     load_gray,
     load_groundtruth_index,
     load_sequence,
+    write_run_info,
 )
 from slam.map import Map, map_from_initialisation, save_segment_maps
 from slam.mapping import insert_keyframe, need_keyframe
@@ -634,7 +635,7 @@ def main():
         "--ba", choices=["off", "local", "local+global"], help="override ba.mode (E3)"
     )
     parser.add_argument(
-        "--out", type=Path, help="output folder (default: results/run_slam/<seq>)"
+        "--out", type=Path, help="output folder (default: results/runs/<seq>/ba_<mode>)"
     )
     args = parser.parse_args()
 
@@ -649,8 +650,9 @@ def main():
     gt_idx, R_wc, p_wc = load_groundtruth_index(seq_dir, frames)
     # Default start: the first frame with ground truth (frame 0 without ground truth).
     start = args.start if args.start is not None else int(np.argmax(gt_idx >= 0))
-    out = args.out or ROOT / "results" / "run_slam" / args.seq
     ba_mode = args.ba or cfg["ba"]["mode"]
+    # One folder per variant, so runs with another BA mode do not overwrite each other.
+    out = args.out or ROOT / "results" / "runs" / args.seq / f"ba_{ba_mode}"
     out.mkdir(parents=True, exist_ok=True)
 
     def features(k):
@@ -662,10 +664,16 @@ def main():
         else min(len(frames), start + 1 + args.max_frames_run)
     )
     window = args.max_frames or cfg["init_search"]["window"]
+    # Record the settings actually used (overrides applied) before the run, in case it crashes.
+    cfg["ba"]["mode"], cfg["init_search"]["window"] = ba_mode, window
+    run_info = dict(seq=args.seq, start=start, end=end)
+    write_run_info(out / "run.yaml", cfg, **run_info, status="running")
+    tic = time.perf_counter()
     run = SlamRun(K, cfg, features, (gt_idx, R_wc, p_wc), ba_mode, start, window)
     for k in range(start + 1, end):
         run.step(k)
     if not run.segments:
+        write_run_info(out / "run.yaml", cfg, **run_info, status="no init pair")
         print(f"No initial pair found in frames {start}-{end - 1}; see init_demo.py.")
         return
     write_log(run.log, out / "log.csv")
@@ -674,6 +682,8 @@ def main():
     # The full maps, for fusing the segments afterwards (scripts/fuse_segments.py).
     save_segment_maps(out / "segments.pkl", [vars(seg) for seg in run.segments], cfg["features"])
     save_plots(run, cfg["tracking"]["min_inliers"], out)
+    seconds = round(time.perf_counter() - tic, 1)
+    write_run_info(out / "run.yaml", cfg, **run_info, status="done", seconds=seconds)
     print(f"Plots, log and map written to {out}")
 
 

@@ -1,5 +1,8 @@
-"""Loading frames, camera calibrations and reference trajectories."""
+"""Loading frames, camera calibrations and reference trajectories; recording how a result was made."""
 
+import subprocess
+import sys
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -236,3 +239,44 @@ def extract_frames(video, seq_dir, K, dist, image_size, step=1, quality=95):
         + yaml.safe_dump({"K": K_new.round(4).tolist(), "dist": [0.0] * 5,
                           "image_size": list(image_size)}, default_flow_style=None, sort_keys=False))
     return len(lines) - 2, K_new
+
+
+def write_run_info(path, cfg, **extra):
+    """Write run.yaml: how a result folder was made, so every number can be traced to its code.
+
+    Holds the command line, the date, the git commit (dirty = uncommitted changes to tracked
+    files, so the commit alone does not describe the code), the config as used (with command-line
+    overrides applied) and any extra fields (e.g. seconds). Call again to update it.
+    """
+    code = Path(__file__).resolve().parents[2]  # the code/ folder
+
+    def git(*args):
+        out = subprocess.run(["git", *args], cwd=code, capture_output=True, text=True)
+        return out.stdout.strip()
+
+    info = {
+        "command": " ".join(sys.argv),
+        "date": datetime.now().isoformat(timespec="seconds"),
+        "git_commit": git("rev-parse", "--short", "HEAD"),
+        "git_dirty": bool(git("status", "--porcelain", "--untracked-files=no")),
+        **extra,
+        "config": cfg,
+    }
+    Path(path).write_text(yaml.safe_dump(info, sort_keys=False))
+
+
+def run_seq(run_dir):
+    """Sequence name of a run_slam output folder: 'seq' from its run.yaml, else the folder name
+    (older runs without run.yaml were written to results/run_slam/<seq>/)."""
+    info = Path(run_dir) / "run.yaml"
+    if info.exists():
+        return yaml.safe_load(info.read_text())["seq"]
+    return Path(run_dir).name
+
+
+def run_result_dir(run_dir, fused, final, kind):
+    """Output folder of evaluate.py (kind 'eval') or analyse_run.py ('analysis') for a run folder:
+    <run>/[fused/]<kind>[_final]. One folder per input (unfused / fused map, tracked / final
+    trajectory), so no result overwrites another."""
+    base = Path(run_dir) / "fused" if fused else Path(run_dir)
+    return base / (kind + ("_final" if final else ""))

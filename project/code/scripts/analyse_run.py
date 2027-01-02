@@ -1,18 +1,18 @@
 """Failure analysis of one SLAM run against the COLMAP reference (M4): where does the model fail?
 
-    uv run python scripts/analyse_run.py --run results/radomia_test1/ba_local \\
-        --ref results/colmap/radomia_test1 --seq radomia_test1 --final
+    uv run python scripts/analyse_run.py --run results/runs/flight_3/ba_local [--fused] [--final]
 
-Inputs: the run folder of run_slam.py (map.npz, log.csv), the COLMAP folder of
-run_colmap_reference.py (trajectory.npz, points.npz or sparse/<model>), and data/<seq>/ for
-segments.yaml (area labels) and calib.yaml (focal length).
+Inputs: the run folder of run_slam.py (map.npz, or fused/map_fused.npz with --fused; log.csv),
+the COLMAP folder of run_colmap_reference.py (trajectory.npz, points.npz or sparse/<model>;
+default <config evaluation.reference>/<seq>), and data/<seq>/ for segments.yaml (area labels)
+and calib.yaml (focal length); seq from the run's run.yaml unless --seq is given.
 Every segment of the run is aligned to the reference with the Sim(3) of its trajectory (as
 evaluate.py does); its map points are moved with the same transform. Segments shorter than
 evaluation.min_segment_s are left out. Then:
     cloud accuracy / completeness   (evaluation.cloud_accuracy, tau = cloud_tau_rel * scene depth)
     per-area table                  (areas from segments.yaml; points by the frame that created them)
     theory link                     (measured relative depth error vs. triangulation angle)
-Writes to --out (default <run>/analysis): metrics.yaml, per_area.csv, per_frame.csv,
+Writes to --out (default <run>/[fused/]analysis[_final]): run.yaml, metrics.yaml, per_area.csv, per_frame.csv,
 areas.png (diagnostics over the frame index, areas shaded), trajectory.png, cloud.png,
 cloud_bands.png (binned error maps from above, one per height band), theory.png, area_table.png,
 and cloud_error.ply / reference.ply for Open3D or
@@ -56,6 +56,9 @@ from slam.io import (
     load_colmap_points,
     load_segments,
     load_sequence,
+    run_result_dir,
+    run_seq,
+    write_run_info,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -197,26 +200,25 @@ def main():
         "--run", required=True, type=Path, help="run_slam.py output folder"
     )
     parser.add_argument(
-        "--ref", required=True, type=Path, help="run_colmap_reference.py output folder"
+        "--ref", type=Path, help="run_colmap_reference.py folder (default: <evaluation.reference>/<seq>)"
     )
     parser.add_argument(
-        "--seq", required=True, help="folder under data/ (segments.yaml, calib.yaml)"
+        "--seq", help="folder under data/ (segments.yaml, calib.yaml); default: from run.yaml"
     )
     parser.add_argument(
         "--final", action="store_true", help="final (BA-refined) trajectory"
     )
     parser.add_argument(
-        "--map", default="map.npz", help="map file in --run (map_fused.npz after fusion)"
+        "--fused", action="store_true", help="the fused map (fused/map_fused.npz) instead of map.npz"
     )
-    parser.add_argument(
-        "--out", type=Path, help="default: <run>/analysis (analysis_map_fused for map_fused.npz)"
-    )
+    parser.add_argument("--out", type=Path, help="default: <run>/[fused/]analysis[_final]")
     parser.add_argument("--config", default="config/default.yaml")
     args = parser.parse_args()
 
     ec = yaml.safe_load((ROOT / args.config).read_text())["evaluation"]
-    # map_fused.npz -> analysis_map_fused/, so the unfused analysis is not overwritten
-    out = args.out or args.run / ("analysis" if args.map == "map.npz" else f"analysis_{Path(args.map).stem}")
+    args.seq = args.seq or run_seq(args.run)
+    args.ref = args.ref or ROOT / ec["reference"] / args.seq
+    out = args.out or run_result_dir(args.run, args.fused, args.final, "analysis")
     out.mkdir(parents=True, exist_ok=True)
     seq_dir = ROOT / "data" / args.seq
     f = load_calibration(ROOT / find_calibration(seq_dir, "data/calib/tum_fr3.yaml"))[
@@ -224,7 +226,7 @@ def main():
     ][0, 0]
     ranges = load_segments(seq_dir)
     n_video = len(load_sequence(seq_dir))
-    est = np.load(args.run / args.map)
+    est = np.load(args.run / "fused" / "map_fused.npz" if args.fused else args.run / "map.npz")
     log = read_log(args.run / "log.csv")
     f_ref, R_ref, t_ref, X_ref = load_reference(args.ref)
     C_ref = camera_centres(R_ref, t_ref)
@@ -335,6 +337,7 @@ def main():
 
     metrics = {
         "run": str(args.run),
+        "fused": args.fused,
         "reference": str(args.ref),
         "final": args.final,
         "frames_in_video": n_video,
@@ -406,6 +409,8 @@ def main():
                 for k, v in row.items()
             )
         )
+    write_run_info(out / "run.yaml", ec, run=str(args.run), fused=args.fused,
+                   reference=str(args.ref), final=args.final)
     print(f"-> {out}")
 
 

@@ -1,6 +1,6 @@
 """Fuse the map segments of a run_slam result offline, where they see the same place.
 
-    uv run python scripts/fuse_segments.py --run results/run_slam/flight_3
+    uv run python scripts/fuse_segments.py --run results/runs/flight_3/ba_local
 
 A tracking loss starts a new map segment with its own world frame and scale (run_slam.py). This
 script reads the run's segments.pkl and goes through the segments in time order, keeping a list of
@@ -10,11 +10,12 @@ the most agreeing pairs (join_maps), and its per-frame poses follow (sim3_pose f
 poses; poses relative to a keyframe keep R and scale t by s). Otherwise j starts a fused map of
 its own. Every fused map that got a join gets one global BA (all keyframes, the oldest two fixed).
 
-Writes into the run folder:
+Writes into <run>/fused/:
     map_fused.npz  same format as map.npz, one segment id per fused map, so evaluate.py and
-                   analyse_run.py (--map map_fused.npz) align it with one Sim(3)
+                   analyse_run.py (--fused) align it with one Sim(3)
     fusion.yaml    every attempt (segment, target, verified keyframes, pairs, inliers, s, reason),
                    the joins and the BA statistics
+    run.yaml       config, git commit, command, runtime
 map.npz stays the unfused result: fusing the last segment onto the first closes the loop and
 removes the loop gap, so E1-E4 use map.npz.
 """
@@ -29,7 +30,14 @@ from run_slam import Segment, save_map_npz  # scripts/ is on sys.path when this 
 
 from slam.bundle_adjustment import local_ba
 from slam.features import load_or_detect
-from slam.io import find_calibration, load_calibration, load_gray, load_sequence
+from slam.io import (
+    find_calibration,
+    load_calibration,
+    load_gray,
+    load_sequence,
+    run_seq,
+    write_run_info,
+)
 from slam.map import load_segment_maps
 from slam.merging import estimate_sim3, find_overlap, join_maps, sim3_pose
 
@@ -67,14 +75,19 @@ def attempt_row(j, target, overlap, res, seconds):
 def main():
     parser = argparse.ArgumentParser(description="Fuse the map segments of a run_slam result.")
     parser.add_argument("--run", required=True, type=Path, help="run_slam.py output folder")
-    parser.add_argument("--seq", help="folder under data/ (default: the run folder's name)")
+    parser.add_argument("--seq", help="folder under data/ (default: from the run's run.yaml)")
     parser.add_argument("--calib", help="default: data/<seq>/calib.yaml, else the TUM camera")
     parser.add_argument("--config", default="config/default.yaml")
     args = parser.parse_args()
 
     cfg = yaml.safe_load((ROOT / args.config).read_text())
     fc, bc = cfg["fusion"], cfg["ba"]
-    seq_dir = ROOT / "data" / (args.seq or args.run.name)
+    seq = args.seq or run_seq(args.run)
+    seq_dir = ROOT / "data" / seq
+    out = args.run / "fused"
+    out.mkdir(exist_ok=True)
+    write_run_info(out / "run.yaml", cfg, seq=seq, run=str(args.run), status="running")
+    tic_all = time.perf_counter()
     K, _, _ = load_calibration(
         ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml"))
     )
@@ -129,7 +142,7 @@ def main():
                    **{k: None if v is None else float(v) for k, v in stats.items()}})
         print(f"global BA of {sources[g]}: {ba[-1]}")
 
-    save_map_npz(fused, start, args.run / "map_fused.npz")
+    save_map_npz(fused, start, out / "map_fused.npz")
     summary = {
         "settings": fc,
         "segments_before": len(segments),
@@ -140,9 +153,11 @@ def main():
         "joins": joins,
         "global_ba": ba,
     }
-    (args.run / "fusion.yaml").write_text(yaml.safe_dump(summary, sort_keys=False))
+    (out / "fusion.yaml").write_text(yaml.safe_dump(summary, sort_keys=False))
+    seconds = round(time.perf_counter() - tic_all, 1)
+    write_run_info(out / "run.yaml", cfg, seq=seq, run=str(args.run), status="done", seconds=seconds)
     print(f"{len(segments)} segments -> {len(fused)} fused maps {sources}; "
-          f"map_fused.npz and fusion.yaml written to {args.run}")
+          f"map_fused.npz and fusion.yaml written to {out}")
 
 
 if __name__ == "__main__":

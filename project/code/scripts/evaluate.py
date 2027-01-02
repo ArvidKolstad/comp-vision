@@ -1,13 +1,18 @@
 """Compare a trajectory with a reference: ATE, RPE, scale ratio, total drift and loop gap.
 
-    uv run python scripts/evaluate.py --est results/E3/ba_off/map.npz \\
-        --ref results/colmap/tum_fr3_structure_texture_far/trajectory.npz --out results/E3/ba_off/vs_colmap
+    uv run python scripts/evaluate.py --run results/runs/flight_3/ba_local [--fused] [--final]
+
+With --run, the rest follows from the run folder: --est is its map.npz (fused/map_fused.npz with
+--fused), --ref is <config evaluation.reference>/<seq>/trajectory.npz and --out is
+<run>/[fused/]eval[_final]. Without --run, give them yourself:
+
+    uv run python scripts/evaluate.py --est <map.npz> --ref <trajectory.npz or tum:<seq>> --out <folder>
 
 --est and --ref take any .npz with frames, R, t (world-to-camera), i.e. our map.npz or COLMAP's
 trajectory.npz. 'tum:<seq>' loads the TUM ground truth instead; that is a development check only,
 the real video has no ground truth. Errors are in the reference's units; --units-scale converts
 them (e.g. metres per COLMAP unit from a tape measure, or on TUM the scale of COLMAP vs ground truth).
-Writes metrics.csv, per_frame.csv, per_window.csv, trajectory.png and errors.png to --out.
+Writes metrics.csv, per_frame.csv, per_window.csv, trajectory.png, errors.png and run.yaml to --out.
 ref_frames_missing_in_est counts reference frames we do not have (tracking losses); it only means
 that when --est has every frame, like our SLAM output, not for a subsampled one like COLMAP's.
 
@@ -38,7 +43,7 @@ from slam.evaluation import (
     rpe,
     top_view_basis,
 )
-from slam.io import load_tum_trajectory
+from slam.io import load_tum_trajectory, run_result_dir, run_seq, write_run_info
 
 ROOT = (
     Path(__file__).resolve().parents[1]
@@ -156,13 +161,13 @@ def main():
     parser = argparse.ArgumentParser(
         description="Trajectory vs reference: ATE, RPE, drift."
     )
+    parser.add_argument("--run", type=Path, help="run_slam.py output folder (fills in the rest)")
     parser.add_argument(
-        "--est", required=True, help=".npz with frames, R, t, or tum:<seq>"
+        "--fused", action="store_true", help="with --run: the fused map (fused/map_fused.npz)"
     )
-    parser.add_argument(
-        "--ref", required=True, help=".npz with frames, R, t, or tum:<seq>"
-    )
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--est", help=".npz with frames, R, t, or tum:<seq>")
+    parser.add_argument("--ref", help=".npz with frames, R, t, or tum:<seq>")
+    parser.add_argument("--out", type=Path)
     parser.add_argument(
         "--name", help="label for metrics.csv and the plots (default: est vs ref)"
     )
@@ -178,6 +183,17 @@ def main():
     args = parser.parse_args()
 
     cfg = yaml.safe_load((ROOT / args.config).read_text())["evaluation"]
+    if args.run:
+        seq = run_seq(args.run)
+        fused = args.run / "fused" / "map_fused.npz"
+        args.est = args.est or str(fused if args.fused else args.run / "map.npz")
+        args.ref = args.ref or str(ROOT / cfg["reference"] / seq / "trajectory.npz")
+        args.out = args.out or run_result_dir(args.run, args.fused, args.final, "eval")
+        args.name = args.name or " ".join(
+            [seq, args.run.name] + ["fused"] * args.fused + ["final"] * args.final
+        )
+    if not (args.est and args.ref and args.out):
+        raise SystemExit("give --run, or all of --est, --ref and --out")
     name = args.name or f"{args.est} vs {args.ref}"
     in_metres = args.units_scale is not None or args.ref.startswith("tum:")
     u = args.units_scale or 1.0
@@ -349,6 +365,7 @@ def main():
             )
     for line in skipped:
         print(f"  not aligned (shorter than {cfg['min_segment_s']} s): {line}")
+    write_run_info(args.out / "run.yaml", cfg, est=args.est, ref=args.ref, final=args.final)
     print(f"-> {args.out}")
 
 

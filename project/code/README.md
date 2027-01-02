@@ -48,14 +48,18 @@ uv run python scripts/extract_frames.py --video data/kitchen/kitchen.mov --seq k
 #       corridor: [[340, 520]]
 #    (reflective, repetitive likewise); high_rotation and low_texture are measured in step 5b
 
-# 4. SLAM                                                 -> results/run_slam/kitchen/ (or --out)
-uv run python scripts/run_slam.py --seq kitchen --out results/kitchen/ba_local
+# 4. SLAM                                  -> results/runs/kitchen/ba_<mode>/ (--ba off / local / local+global)
+uv run python scripts/run_slam.py --seq kitchen --ba local
 
-# 4b. Optional: fuse map segments that see the same place -> map_fused.npz, fusion.yaml in the run
-#     folder (map.npz stays unfused; E1-E4 use map.npz)
-uv run python scripts/fuse_segments.py --run results/kitchen/ba_local --seq kitchen
+# 4b. Optional: fuse map segments that see the same place -> <run>/fused/ (map_fused.npz, fusion.yaml)
+#     (map.npz stays unfused; E1, E3 and E4 use map.npz)
+uv run python scripts/fuse_segments.py --run results/runs/kitchen/ba_local
 
-# 5. COLMAP reference (independent of step 4)             -> results/colmap/kitchen/
+# 5. COLMAP reference (independent of step 4). The evaluation reference (config evaluation.reference)
+#    is the exhaustive one, every 6th frame -> results/colmap_exhaustive/kitchen/
+uv run python scripts/run_colmap_reference.py --seq kitchen --config config/colmap_exhaustive.yaml \
+    --out-dir results/colmap_exhaustive
+#    sequential, every 3rd frame (denser poses for the rotation speed in 5b) -> results/colmap/kitchen/
 uv run python scripts/run_colmap_reference.py --seq kitchen
 
 # 5b. Area labels: hand labels + measures -> data/kitchen/segments.yaml, results/labels/kitchen.png
@@ -63,13 +67,24 @@ uv run python scripts/run_colmap_reference.py --seq kitchen
 uv run python scripts/auto_labels.py --seq kitchen
 uv run python scripts/view_segments.py --seq kitchen      # check the borders
 
-# 6. Trajectory metrics: ATE, RPE, scale ratio, drift, loop gap, per segment
-uv run python scripts/evaluate.py --est results/kitchen/ba_local/map.npz --final \
-    --ref results/colmap/kitchen/trajectory.npz --out results/kitchen/ba_local/vs_colmap
+# 6. Trajectory metrics: ATE, RPE, scale ratio, drift, loop gap, per segment -> <run>/[fused/]eval[_final]/
+uv run python scripts/evaluate.py --run results/runs/kitchen/ba_local [--fused] [--final]
 
 # 7. Failure analysis per area: point-cloud accuracy, per-area table, theory link
-uv run python scripts/analyse_run.py --run results/kitchen/ba_local \
-    --ref results/colmap/kitchen --seq kitchen --final
+#    -> <run>/[fused/]analysis[_final]/
+uv run python scripts/analyse_run.py --run results/runs/kitchen/ba_local [--fused] [--final]
+```
+
+Every output folder of steps 4, 4b, 6 and 7 gets a `run.yaml`: the command, date, git commit
+(`git_dirty: true` = uncommitted changes), the input paths and the config as used.
+
+```
+results/runs/<seq>/ba_<mode>/
+├── run.yaml, map.npz, segments.pkl, log.csv, plots       # run_slam.py
+├── eval/  eval_final/  analysis/  analysis_final/         # as tracked / final trajectory
+└── fused/                                                 # fuse_segments.py
+    ├── run.yaml, map_fused.npz, fusion.yaml
+    └── eval/  eval_final/  analysis/  analysis_final/
 ```
 
 If step 4 finds no initial pair, `scripts/init_demo.py --seq kitchen` shows every tried pair and
@@ -82,7 +97,7 @@ why it was rejected.
 | `calibrate.py` | `data/calib/dji_neo2_1080p.yaml` | `extract_frames.py` |
 | `extract_frames.py` | `data/<seq>/frames/`, `frames.txt`, `calib.yaml` | everything below |
 | `run_slam.py` | `log.csv` (one row per frame), `map.npz` (trajectories, keyframes, points), `diagnostics.png`, `trajectory*.png` (TUM only), `map_3d*.png` | `evaluate.py`, `analyse_run.py`, `plot_e3.py` |
-| `fuse_segments.py` | `map_fused.npz`, `fusion.yaml` (in the run folder) | `evaluate.py`, `analyse_run.py --map map_fused.npz` |
+| `fuse_segments.py` | `fused/map_fused.npz`, `fused/fusion.yaml` (in the run folder) | `evaluate.py --fused`, `analyse_run.py --fused` |
 | `run_colmap_reference.py` | `trajectory.npz`, `points.npz`, `sparse/`, `summary.yaml` | `evaluate.py`, `analyse_run.py`, `auto_labels.py` |
 | `auto_labels.py` | `data/<seq>/segments.yaml`, `results/labels/<seq>.png` | `analyse_run.py`, `view_segments.py` |
 | `evaluate.py` | `metrics.csv`, `per_frame.csv`, `per_window.csv`, `trajectory.png`, `errors.png` | report |
@@ -100,10 +115,10 @@ origin and scale); evaluation aligns each segment separately.
 
 ```bash
 # E3: bundle adjustment off / local / local+global
-uv run python scripts/run_slam.py --seq <seq> --ba off --out results/E3/ba_off
-uv run python scripts/plot_e3.py --ref <reference> \
-    --run "BA off=results/E3/ba_off/map.npz" --run "local BA=results/E3/ba_local/map.npz:final" \
-    --out results/E3/fig_e3
+uv run python scripts/run_slam.py --seq <seq> --ba off       # and --ba local, --ba local+global
+uv run python scripts/plot_e3.py --ref results/colmap_exhaustive/<seq>/trajectory.npz \
+    --run "BA off=results/runs/<seq>/ba_off/map.npz" \
+    --run "local BA=results/runs/<seq>/ba_local/map.npz:final" --out results/experiments/E3/fig_e3_<seq>
 ```
 
 Development checks on TUM (has ground truth): `--ref tum:<seq>` in `evaluate.py` and
