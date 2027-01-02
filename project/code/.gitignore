@@ -24,3 +24,6 @@ results/*
 
 # Personal notes and improvement backlog (not part of the submission)
 notes/
+
+# Claude Code instructions: local only, not part of the repository
+CLAUDE.md
