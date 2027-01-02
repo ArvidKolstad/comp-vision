@@ -8,6 +8,10 @@ per_window.csv (eval_final/, or eval/ without BA), so each segment has its own S
 as in Table 2; a gap in a line is a tracking loss (a new segment). The 1 s windows are smoothed
 with a running median over --smooth-s seconds, because single windows are too noisy to show a
 trend. 1 = no scale drift.
+Figure 1 (3D model, E2): top view of the fused flight_3 map of the main variant. Grey: the COLMAP
+reference cloud; blue: our points; the line: our trajectory, coloured by its position error (% of
+the median scene depth). Inputs and alignment are those of analyse_run.py for fused/analysis_final
+(one Sim(3) for the whole fused map, final trajectory), so the figure matches the tables.
 Writes results/experiments/figures/<name>.pdf (for the report) and .png, sized for one IEEE
 column (3.5 in).
 """
@@ -22,9 +26,13 @@ matplotlib.use("Agg")  # only write image files, no window
 import matplotlib.pyplot as plt
 import numpy as np
 import yaml
+from analyse_run import align_segments, load_reference, top_view
+from matplotlib.colors import ListedColormap, Normalize
+from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from make_tables import MAIN, check_finished  # scripts/ is on sys.path when this file is run
 
+from slam.evaluation import apply_sim3, camera_centres, median_scene_depth
 from slam.io import load_segments
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +57,8 @@ AREA_NAMES = {
 RUN_STYLE = {"ba_off": ("BA off", "#3d3d3a"), MAIN: ("local + global BA", "#2a78d6")}
 OTHER_RUN_COLOUR = "#1baf7a"  # a run folder without a style above (e.g. --compare ba_local)
 COLUMN_IN = 3.5  # one IEEE column
+# Single-hue orange ramp for the trajectory error (light = small), apart from the blue points.
+TRAJ_CMAP = ListedColormap(["#fbd9c4", "#f5b48f", "#ee8d5c", "#e0672e", "#b84d1c", "#8a3713"])
 
 
 def read_windows(path):
@@ -114,6 +124,57 @@ def fig_scale_drift(runs, seq, variants, smooth_s, fps, out):
             for v in variants}
 
 
+def fig_model(runs, seq, min_frames, out):
+    """Figure 1; returns its sources entry, or None if an input is not finished."""
+    run = runs / seq / MAIN
+    folder = run / "fused" / "analysis_final"
+    info = check_finished(folder)
+    if info is None or check_finished(run / "fused") is None:
+        return None
+    est = np.load(run / "fused" / "map_fused.npz")
+    f_ref, R_ref, t_ref, X_ref = load_reference(info["reference"])
+    C_ref = camera_centres(R_ref, t_ref)
+    aligned, _ = align_segments(est, f_ref, R_ref, t_ref, True, min_frames)
+    if len(aligned) != 1:
+        raise SystemExit(f"{seq}: fused map has {len(aligned)} aligned maps, the figure expects 1")
+    a = aligned[0]["a"]
+    X = apply_sim3(a["s"], a["R"], a["t"], est["X"][:, est["point_segment"] == aligned[0]["segment"]])
+    err = 100 * a["errors"] / median_scene_depth(X_ref, C_ref)
+    proj = top_view(C_ref, R_ref)
+    R2, X2, P = proj(X_ref), proj(X), proj(a["C_aligned"])
+
+    plt.rcParams.update({"font.size": 7})
+    fig, ax = plt.subplots(figsize=(COLUMN_IN, 2.5))
+    # Rasterised: 10^5 points as vectors would make the PDF slow; the line stays a vector.
+    ax.scatter(*R2, color="#b4b2ab", s=0.15, lw=0, rasterized=True)
+    ax.scatter(*X2, color="#2a78d6", s=0.1, lw=0, alpha=0.3, rasterized=True)
+    norm = Normalize(0, np.percentile(err, 95))
+    sc = ax.scatter(*P, c=err, cmap=TRAJ_CMAP, norm=norm, s=2.5, lw=0, zorder=3)
+    ends = dict(ls="none", ms=4, mfc="none", mec=REF_GREY, mew=0.8)
+    ax.plot(*P[:, :1], "o", zorder=4, **ends)
+    ax.plot(*P[:, -1:], "s", zorder=4, **ends)
+    lim = np.percentile(R2, [1, 99], axis=1)  # the reference's extent, without stray points
+    pad = 0.03 * (lim[1] - lim[0])
+    ax.set(xlim=(lim[0, 0] - pad[0], lim[1, 0] + pad[0]), ylim=(lim[0, 1] - pad[1], lim[1, 1] + pad[1]),
+           aspect="equal", xticks=[], yticks=[])
+    ax.spines[:].set_visible(False)
+    bar = fig.colorbar(sc, ax=ax, orientation="horizontal", fraction=0.05, pad=0.02, aspect=40)
+    bar.set_label("trajectory error [% of scene depth]")
+    dot = dict(ls="none", marker="o", ms=3, mew=0)
+    handles = [Line2D([], [], color="#b4b2ab", label="COLMAP reference", **dot),
+               Line2D([], [], color="#2a78d6", label="our points", **dot),
+               Line2D([], [], marker="o", label="start", **ends),
+               Line2D([], [], marker="s", label="end", **ends)]
+    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=4,
+              frameon=False, handletextpad=0.3, columnspacing=1.0)
+    fig.tight_layout(pad=0.2)
+    fig.savefig(out.with_suffix(".pdf"), dpi=300)
+    fig.savefig(out.with_suffix(".png"), dpi=300)
+    plt.close(fig)
+    print(f"  model {seq}: {X.shape[1]} points, error median {np.median(err):.1f} % -> {out}.pdf")
+    return {"input": str(folder.relative_to(ROOT)), "commit": info["git_commit"]}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Report figures from finished results.")
     parser.add_argument("--runs", type=Path, default=ROOT / "results" / "runs")
@@ -124,12 +185,16 @@ def main():
     parser.add_argument("--config", default="config/default.yaml")
     args = parser.parse_args()
 
-    fps = yaml.safe_load((ROOT / args.config).read_text())["evaluation"]["fps"]
+    ec = yaml.safe_load((ROOT / args.config).read_text())["evaluation"]
+    fps = ec["fps"]
     out = args.out / "figures"
     out.mkdir(parents=True, exist_ok=True)
     print("Figures:")
-    sources = {"fig_scale_drift": fig_scale_drift(args.runs, "flight_3", args.compare,
-                                                  args.smooth_s, fps, out / "fig_scale_drift")}
+    sources = {
+        "fig_model": fig_model(args.runs, "flight_3", fps * ec["min_segment_s"], out / "fig_model"),
+        "fig_scale_drift": fig_scale_drift(args.runs, "flight_3", args.compare,
+                                           args.smooth_s, fps, out / "fig_scale_drift"),
+    }
     sources = {name: s for name, s in sources.items() if s is not None}
     (out / "sources.yaml").write_text(yaml.safe_dump(sources, sort_keys=False))
 
