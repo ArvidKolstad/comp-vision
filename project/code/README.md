@@ -75,6 +75,13 @@ uv run python scripts/evaluate.py --run results/runs/kitchen/ba_local [--fused] 
 uv run python scripts/analyse_run.py --run results/runs/kitchen/ba_local [--fused] [--final]
 ```
 
+Steps 4, 4b, 6 and 7 for several sequences and BA modes, one job at a time (skips finished steps;
+`--force` redoes them, `--steps analyse` only one step, `--dry-run` lists the jobs):
+
+```bash
+uv run python scripts/run_all.py --seq flight_2 flight_3 --ba off local local+global
+```
+
 Every output folder of steps 4, 4b, 6 and 7 gets a `run.yaml`: the command, date, git commit
 (`git_dirty: true` = uncommitted changes), the input paths and the config as used.
 
