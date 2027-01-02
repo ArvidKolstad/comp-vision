@@ -1,0 +1,105 @@
+# All thresholds and parameters of the pipeline. Pixel thresholds are converted to
+# normalised units inside the functions (thr / f).
+
+init: # two-view initialisation (src/slam/initialisation.py)
+  min_matches: 100 # matches needed before trying a pair
+  thr_px: 2.0 # inlier threshold for E (Sampson) and reprojection, pixels
+  max_h_ratio: 0.8 # reject if H explains this fraction of E's inliers (plane / rotation)
+  min_front_ratio: 0.9 # reject if fewer E inliers are in front of both cameras
+  min_median_angle_deg: 1.0 # reject if the median triangulation angle is smaller
+  min_point_angle_deg: 0.5 # keep only points with at least this triangulation angle
+  min_points: 50 # good points needed to accept the pair
+
+init_search: # finding the init pair (slam.initialisation.InitSearch), first init and after a tracking loss
+  window: 60 # try this many frames with one reference frame, then move the reference forward (accepted gaps seen: 12-34)
+
+features: # SIFT detection (src/slam/features.py, detect_sift)
+  n_features: 2000 # strongest keypoints kept per frame (raise for 1080p)
+  contrast_threshold: 0.01 # OpenCV default; lower finds more (weaker) points on plain surfaces
+  rootsift: true # RootSIFT descriptors (Arandjelovic & Zisserman 2012)
+  grid_cols: 8 # > 0 with grid_rows: keep the strongest keypoints per image cell (spread over the image); 0 = off
+  grid_rows: 5 # e.g. 8 x 5 for 16:9 video, 4 x 3 for TUM's 4:3
+
+matching: # descriptor matching (match_descriptors)
+  ratio: 0.8 # Lowe's ratio test, d1 < ratio * d2
+  mutual: true # keep only matches that agree in both directions
+
+tracking: # per-frame pose (src/slam/tracking.py, bundle_adjustment.refine_pose)
+  n_local_keyframes: 5 # match against map points seen in the last n keyframes
+  thr_px: 2.0 # inlier threshold on the reprojection error, pixels (scale up for 1080p)
+  min_inliers: 30 # fewer inliers = tracking lost (ORB-SLAM value)
+  ransac_iters: 1000 # cap on RANSAC samples; OpenCV stops earlier once the inlier ratio allows
+  ransac_conf: 0.999 # wanted probability of drawing at least one outlier-free sample
+  max_rounds: 3 # LM refine -> re-classify rounds, stops earlier when the inliers are stable
+  huber_px: 2.0 # Huber threshold of the robust pose refinement, pixels
+  lm_max_iter: 20 # Levenberg-Marquardt iterations for one pose
+
+reloc: # relocalisation after a failed frame (src/slam/relocalisation.py)
+  n_candidates: 3 # best-ranked keyframes that are verified with PnP + LM
+  min_inliers: 50 # stricter than tracking: a false relocalisation corrupts the map (ORB-SLAM value)
+
+fusion: # joining map segments after the run (scripts/fuse_segments.py -> map_fused.npz; E1-E4 use the unfused map.npz)
+  kf_step: 1 # relocalise every n-th keyframe of the newer segment in the older one (1 = all)
+  thr_px: 4.0 # a 3D-3D pair agrees with a Sim(3) if it reprojects within this in both maps (2 x tracking: two maps' errors add up)
+  min_pairs: 50 # agreeing pairs needed to join (as reloc.min_inliers)
+  min_keyframes: 2 # verified keyframes of the newer segment needed: one can be fooled by a repeated pattern
+  seed: 0 # RANSAC sampling
+
+mapping: # keyframes and new map points (src/slam/mapping.py)
+  tau: 0.9 # new keyframe when inliers < tau * inliers of the first frame after the last keyframe
+  min_frames_between: 5 # at most one keyframe per this many frames
+  n_keyframes: 5 # earlier keyframes to triangulate the new one against (oldest first)
+  thr_px: 2.0 # Sampson (epipolar) and reprojection threshold, pixels
+  min_point_angle_deg: 1.0 # minimum triangulation angle for a new point (init keeps 0.5)
+
+ba: # bundle adjustment (src/slam/bundle_adjustment.py, local_ba)
+  mode: local # off / local / local+global (E3); global = all keyframes once at the end
+  n_window: 10 # keyframes refined after each new keyframe (others seeing their points stay fixed)
+  huber_px: 2.0 # Huber threshold, pixels
+  outlier_px: 2.0 # observations above this after the first stage are removed
+  gross_factor: 10.0 # observations above gross_factor * outlier_px are dropped before BA
+  iters: [5, 10] # LM iterations before and after the outlier removal
+  global_iters: [10, 20] # the same for the global BA at the end
+
+run: # main loop (scripts/run_slam.py)
+  max_lost: 10 # after this many failed frames in a row (relocalisation failed too), search for a new init pair (init_search)
+
+labels: # area labels from measures + hand labels (scripts/auto_labels.py -> data/<seq>/segments.yaml)
+  rot_thr_deg_s: 40 # high_rotation above this COLMAP rotation speed (flight_3 hand labels: median 46)
+  texture_thr: 30 # low_texture below this mean gradient (flight_3 hand labels: low 4-26, textured >= 30)
+  min_run_s: 0.5 # shorter runs above / below a threshold are ignored (no flicker)
+  max_gap_frames: 6 # COLMAP pose pairs further apart (unregistered frames) give no rotation speed
+  texture_size: [480, 270] # frames are scaled to this before the gradient
+  texture_smooth: 9 # frames the gradient is averaged over
+
+evaluation: # comparing a trajectory with a reference (src/slam/evaluation.py)
+  fps: 30 # frame rate of the video, turns seconds into frame steps
+  rpe_window_s: 1.0 # RPE and scale ratio over windows of this length (proposal: per second)
+  drift_scale_window_s: 3.0 # total-drift curve: scale from the first seconds only (1 s gave a 5 % scale error)
+  plot_scale_window_s: 5.0 # scale-ratio window in the E3 figure (scripts/plot_e3.py)
+  cloud_tau_rel: 0.02 # point-cloud threshold tau as a fraction of the reference's median scene depth (unit-free)
+  cloud_cell_rel: 0.1 # cell side of the binned error maps (cloud_bands.png), as a fraction of the scene depth
+  cloud_min_points: 5 # cells with fewer points stay empty (one wrong point should not colour a cell)
+  cloud_height_bands: 3 # top-view maps per height band (low / middle / high, equal point counts)
+  min_segment_s: 3.0 # shorter segments (after a tracking loss) are listed but not aligned: scale and drift undefined
+
+colmap: # reference reconstruction (scripts/run_colmap_reference.py)
+  frame_step: 6 # use every n-th frame (CLAUDE.md: every 3rd-5th)
+  matching: exhaustive # video: match each image with its neighbours (exhaustive = all pairs)
+  overlap: 10 # sequential: neighbours matched per image (+ 2, 4, 8, ... steps ahead)
+  guided_matching: false # re-match each verified pair along its epipolar lines; hurt on the lace tablecloth (radomia_test1: scale jump, 7 % ATE vs 0.65 %), keep off
+  device: auto # auto = cuda if available, else cpu; CPU and GPU SIFT differ (VLFeat vs SiftGPU), so make all references on one device
+  seed: 0 # COLMAP's RANSAC and mapping randomness
+
+frames: # video -> frames (scripts/extract_frames.py)
+  step: 1 # keep every n-th frame of the video (E4: fewer frames per second)
+  jpeg_quality: 95 # quality of the saved frames
+
+calibration: # checkerboard calibration (scripts/calibrate.py, src/slam/calibration.py)
+  cols: 9 # inner corners per row (the board has cols + 1 squares)
+  rows: 6 # inner corners per column
+  square_px: 140 # square size of the board image shown on the screen
+  step: 10 # search every n-th video frame for the board
+  max_views: 40 # views used, spread over the video
+  min_sharpness_ratio: 0.5 # drop views blurrier than this fraction of the median sharpness
+  max_err_factor: 2.0 # second pass: drop views with an error above this times the median view

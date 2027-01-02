@@ -133,8 +133,9 @@ Kept from an earlier plan; only do these if the core project is done and there i
 - **Metric scale (optional):** ArUco markers of known size (see optional extensions) or
   tape-measured room dimensions.
 - **Sequences:** `flight_3` (main hard sequence: house with wallpaper, white doors, doorways,
-  tiles, mirror/window; the drone sees itself in the mirror around frame 3000), `flight_1` (COLMAP
-  itself splits it into ≥ 4 models), `flight_2`; `radomia_test1` (iPhone dry run, 18 Dec); TUM fr3
+  tiles, mirror/window; the drone sees itself in the mirror around frame 3000), `flight_2`; `flight_1`
+  (**not used in the experiments**, 2 Jan: many fast spins, 14 % of frames high_rotation, and COLMAP
+  itself splits it into ≥ 4 models, so no good reference; only a qualitative failure example); `radomia_test1` (iPhone dry run, 18 Dec); TUM fr3
   sequences for development (ground truth). `flight_3_cut` = flight_3 run up to before the mirror.
 - Area labels per frame in `data/<seq>/segments.yaml`, so that metrics can be reported per area type.
   **Written by `scripts/auto_labels.py`, not by hand** (30 Dec: by eye, a fast spin past a white door
@@ -279,7 +280,7 @@ E2 was SIFT vs. RoMa v2 in the proposal; replaced 30 Dec by segment fusion.
 | ID            | What varies                                                                        | Purpose                                                                        |
 | ------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | E1            | Area type (segments)                                                               | Which parts of a home are hard, and why (inlier ratio, triangulation angle)    |
-| E2            | Segment fusion off / on (`map.npz` vs `map_fused.npz`)                              | How many segments join, ATE with one Sim(3), point-cloud accuracy (flights 1–3) |
+| E2            | Segment fusion off / on (`map.npz` vs `map_fused.npz`)                              | How many segments join, ATE with one Sim(3), point-cloud accuracy (flights 2–3) |
 | E3            | Local BA (LM) on / off                                                             | How much does BA reduce scale drift?                                           |
 | E4            | Frames per second used for mapping/localisation (subsampling, keyframe thresholds) | Baseline vs. tracking continuity trade-off                                     |
 | E5 (optional) | Capture strategy at doorways                                                       | Does "bridging" motion prevent tracking loss?                                  |
