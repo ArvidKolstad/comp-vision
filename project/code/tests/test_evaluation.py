@@ -4,6 +4,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from slam.evaluation import (
+    split_at_gaps,
     anchored_drift,
     apply_sim3,
     area_labels,
@@ -409,3 +410,12 @@ def test_cell_stats_2d_and_3d():
     assert med3.tolist() == [2.0, 5.0]
     _, _, share, _ = cell_stats(X, values > 4.5, cell=1.0, min_count=2, origin=[0.0, 0.0], reduce=np.mean)
     assert np.allclose(share, [1 / 3, 2 / 3])   # share of points above 4.5 per cell
+
+
+def test_split_at_gaps():
+    # A fused map: frames 0-24 and 300-312 (joined segments), plus a short loss at 18 -> 24.
+    frames = np.array([0, 6, 12, 18, 24, 300, 306, 312])
+    parts = split_at_gaps(frames, max_gap=30)
+    assert [frames[p].tolist() for p in parts] == [[0, 6, 12, 18, 24], [300, 306, 312]]
+    assert len(split_at_gaps(frames, max_gap=300)) == 1      # no gap above 300
+    assert len(split_at_gaps(np.array([5]), max_gap=30)) == 1  # one frame: one stretch

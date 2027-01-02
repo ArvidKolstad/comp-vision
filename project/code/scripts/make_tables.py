@@ -39,6 +39,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from slam.evaluation import split_at_gaps
 from slam.io import load_sequence
 
 ROOT = Path(__file__).resolve().parents[1]  # the code/ folder, wherever the script is run from
@@ -103,6 +104,15 @@ def running_median(x, n):
     """Centred running median over n samples (fewer at the ends); NaN (reference stood still) ignored."""
     h = n // 2
     return np.array([np.nanmedian(x[max(0, i - h) : i + h + 1]) for i in range(len(x))])
+
+
+def smooth_stretches(frames, values, n, max_gap):
+    """running_median over each continuous stretch of frames separately (split_at_gaps), so the
+    median never mixes windows from both sides of a gap in time (e.g. a fused map)."""
+    out = np.empty(len(values))
+    for idx in split_at_gaps(frames, max_gap):
+        out[idx] = running_median(values[idx], n)
+    return out
 
 
 def write_table(rows, header, keys, path, tex_rows=None):
@@ -174,7 +184,8 @@ def fix_row(runs, seq, variant, fused, fps, n_video):
     windows = read_csv(ev / "per_window.csv")
     frame, seg, ratio = (np.array([float(w[k]) for w in windows]) for k in ("frame", "segment", "scale_ratio"))
     n = max(1, round(SMOOTH_S * fps / np.median(np.diff(frame))))
-    smooth = np.concatenate([running_median(ratio[seg == s], n) for s in np.unique(seg)])
+    smooth = np.concatenate([smooth_stretches(frame[seg == s], ratio[seg == s], n, fps)
+                             for s in np.unique(seg)])
     seconds = infos[0]["seconds"] + (infos[2]["seconds"] if fused else 0.0)
     return {
         "maps": len(frames_per_map),

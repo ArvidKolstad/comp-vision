@@ -41,6 +41,7 @@ from slam.evaluation import (
     loop_gap,
     match_frames,
     rpe,
+    split_at_gaps,
     top_view_basis,
 )
 from slam.io import load_tum_trajectory, run_result_dir, run_seq, write_run_info
@@ -81,28 +82,34 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def plot_trajectory(C_ref, R_ref, aligned, units, title, path):
+def plot_pieces(ax, frames, y, max_gap, label=None, **style):
+    """y over the frame index, one line per continuous stretch (split_at_gaps): a gap in a map
+    (e.g. two segments far apart in time joined by fusion) stays empty instead of being
+    bridged by a straight line."""
+    for k, idx in enumerate(split_at_gaps(frames, max_gap)):
+        ax.plot(frames[idx], y[idx], label=label if k == 0 else None, **style)
+
+
+def plot_trajectory(C_ref, R_ref, aligned, max_gap, units, title, path):
     """Both paths seen from above, each estimate segment aligned on its own. The reference's 'up'
     axis is arbitrary (COLMAP picks its own), so the view comes from the reference path and its
     cameras (slam.evaluation.top_view_basis). R_ref: rotations of the frames in C_ref.
-    aligned: list of (segment id, (3, N) centres)."""
+    aligned: list of (segment id, frames, (3, N) centres); gaps in time are not bridged."""
     mean = C_ref.mean(axis=1, keepdims=True)
     U = top_view_basis(C_ref, R_ref)
     ref = U.T @ (C_ref - mean)
     fig, ax = plt.subplots(figsize=(7, 6))
     ax.plot(*ref, color=REF_COLOUR, lw=1.5, label="reference")
-    for i, (seg, C_aligned) in enumerate(aligned):
+    for i, (seg, frames, C_aligned) in enumerate(aligned):
         label = (
             "estimate (Sim(3)-aligned)"
             if len(aligned) == 1
             else f"segment {seg} (own Sim(3))"
         )
-        ax.plot(
-            *(U.T @ (C_aligned - mean)),
-            color=SEGMENT_COLOURS[i % 2],
-            lw=1.5,
-            label=label,
-        )
+        P = U.T @ (C_aligned - mean)
+        for k, idx in enumerate(split_at_gaps(frames, max_gap)):
+            ax.plot(*P[:, idx], color=SEGMENT_COLOURS[i % 2], lw=1.5,
+                    label=label if k == 0 else None)
     ax.plot(*ref[:, 0], "o", color=REF_COLOUR, ms=8, label="start")
     ax.set(xlabel=f"[{units}]", ylabel=f"[{units}]", title=title, aspect="equal")
     ax.grid(alpha=0.3)
@@ -113,32 +120,22 @@ def plot_trajectory(C_ref, R_ref, aligned, units, title, path):
     plt.close(fig)
 
 
-def plot_errors(results, u, units, title, path):
+def plot_errors(results, u, max_gap, units, title, path):
     """Errors over the frame index: position errors, RPE translation, RPE rotation, scale ratio.
-    results: one dict per aligned segment (frames, a, drift, w); each segment is its own line, and
-    a dotted line marks where a new segment starts."""
+    results: one dict per aligned segment (frames, a, drift, w); each segment is its own line
+    (broken where it has a gap in time), and a dotted line marks where a new segment starts."""
     fig, axes = plt.subplots(4, 1, figsize=(10, 10), sharex=True)
     axes[3].axhline(1.0, color=REF_COLOUR, lw=1, ls="--")
     for i, r in enumerate(results):
         first = i == 0
         frames, w = r["frames"], r["w"]
-        axes[0].plot(
-            frames,
-            u * r["a"]["errors"],
-            color=EST_COLOUR,
-            lw=1.5,
-            label="ATE error (best Sim(3) fit)" if first else None,
-        )
-        axes[0].plot(
-            frames,
-            u * r["drift"],
-            color=SECOND_COLOUR,
-            lw=1.5,
-            label="total drift (pinned at start)" if first else None,
-        )
-        axes[1].plot(w["frame"], u * w["trans_err"], color=EST_COLOUR, lw=1.5)
-        axes[2].plot(w["frame"], w["rot_err_deg"], color=EST_COLOUR, lw=1.5)
-        axes[3].plot(w["frame"], w["scale_ratio"], color=EST_COLOUR, lw=1.5)
+        plot_pieces(axes[0], frames, u * r["a"]["errors"], max_gap, color=EST_COLOUR, lw=1.5,
+                    label="ATE error (best Sim(3) fit)" if first else None)
+        plot_pieces(axes[0], frames, u * r["drift"], max_gap, color=SECOND_COLOUR, lw=1.5,
+                    label="total drift (pinned at start)" if first else None)
+        plot_pieces(axes[1], w["frame"], u * w["trans_err"], max_gap, color=EST_COLOUR, lw=1.5)
+        plot_pieces(axes[2], w["frame"], w["rot_err_deg"], max_gap, color=EST_COLOUR, lw=1.5)
+        plot_pieces(axes[3], w["frame"], w["scale_ratio"], max_gap, color=EST_COLOUR, lw=1.5)
         if not first:
             for ax in axes:
                 ax.axvline(frames[0], color=REF_COLOUR, lw=1, ls=":")
@@ -342,12 +339,13 @@ def main():
     plot_trajectory(
         camera_centres(R_ref[ir], t_ref[ir]),
         R_ref[ir],
-        [(r["segment"], r["a"]["C_aligned"]) for r in results],
+        [(r["segment"], r["frames"], r["a"]["C_aligned"]) for r in results],
+        cfg["fps"],  # a gap of more than 1 s is not bridged
         units,
         name,
         args.out / "trajectory.png",
     )
-    plot_errors(results, u, units, name, args.out / "errors.png")
+    plot_errors(results, u, cfg["fps"], units, name, args.out / "errors.png")
 
     print(f"{name}  [{units}]")
     for key, value in metrics.items():

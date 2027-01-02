@@ -30,9 +30,9 @@ from analyse_run import align_segments, load_reference, top_view
 from matplotlib.colors import ListedColormap, Normalize
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from make_tables import MAIN, SMOOTH_S, check_finished, running_median  # scripts/ is on sys.path
+from make_tables import MAIN, SMOOTH_S, check_finished, smooth_stretches  # scripts/ is on sys.path
 
-from slam.evaluation import apply_sim3, camera_centres, median_scene_depth
+from slam.evaluation import apply_sim3, camera_centres, median_scene_depth, split_at_gaps
 from slam.io import load_segments
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,9 +95,10 @@ def fig_scale_drift(runs, seq, variants, smooth_s, fps, out):
         n = max(1, round(smooth_s * fps / step))
         label, colour = RUN_STYLE.get(v, (v.replace("_", " "), OTHER_RUN_COLOUR))
         for seg in np.unique(w["segment"]):  # one line piece per segment: gaps = tracking losses
-            sel = w["segment"] == seg
-            (line,) = ax.plot(w["frame"][sel] / fps, running_median(w["scale_ratio"][sel], n),
-                              color=colour, lw=0.9)
+            f, r = w["frame"][w["segment"] == seg], w["scale_ratio"][w["segment"] == seg]
+            smooth = smooth_stretches(f, r, n, fps)
+            for idx in split_at_gaps(f, fps):  # and per stretch: a gap in time is not bridged
+                (line,) = ax.plot(f[idx] / fps, smooth[idx], color=colour, lw=0.9)
         line.set_label(label)
         run_handles.append(line)
     ax.axhline(1.0, color=REF_GREY, lw=0.6, ls="--")

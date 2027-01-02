@@ -172,6 +172,15 @@ def rpe(frames, R_est, t_est, R_ref, t_ref, delta, s):
             "rot_rmse": np.sqrt(np.mean(rot**2)), "trans_rmse": np.sqrt(np.mean(trans**2))}
 
 
+def split_at_gaps(frames, max_gap):
+    """Index arrays of the continuous stretches of sorted frame ids: a new stretch starts where
+    two consecutive frames are more than max_gap apart. One map can have gaps in time: a
+    tracking loss it recovered from, or two segments far apart in time joined by fusion.
+    Lines (plots) and running medians must not bridge such a gap."""
+    cut = np.flatnonzero(np.diff(frames) > max_gap) + 1
+    return np.split(np.arange(len(frames)), cut)
+
+
 def anchored_drift(frames, R_est, t_est, R_ref, t_ref, scale_frames):
     """Total drift: distance between the two paths when they are pinned together at the first frame.
 
