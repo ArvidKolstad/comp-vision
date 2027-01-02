@@ -84,9 +84,9 @@ def main():
     fc, bc = cfg["fusion"], cfg["ba"]
     seq = args.seq or run_seq(args.run)
     seq_dir = ROOT / "data" / seq
-    out = args.run / "fused"
-    out.mkdir(exist_ok=True)
-    write_run_info(out / "run.yaml", cfg, seq=seq, run=str(args.run), status="running")
+    out_dir = args.run / "fused"
+    out_dir.mkdir(exist_ok=True)
+    write_run_info(out_dir / "run.yaml", cfg, seq=seq, run=str(args.run), status="running")
     tic_all = time.perf_counter()
     K, _, _ = load_calibration(
         ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml"))
@@ -142,7 +142,7 @@ def main():
                    **{k: None if v is None else float(v) for k, v in stats.items()}})
         print(f"global BA of {sources[g]}: {ba[-1]}")
 
-    save_map_npz(fused, start, out / "map_fused.npz")
+    save_map_npz(fused, start, out_dir / "map_fused.npz")
     summary = {
         "settings": fc,
         "segments_before": len(segments),
@@ -153,11 +153,11 @@ def main():
         "joins": joins,
         "global_ba": ba,
     }
-    (out / "fusion.yaml").write_text(yaml.safe_dump(summary, sort_keys=False))
+    (out_dir / "fusion.yaml").write_text(yaml.safe_dump(summary, sort_keys=False))
     seconds = round(time.perf_counter() - tic_all, 1)
-    write_run_info(out / "run.yaml", cfg, seq=seq, run=str(args.run), status="done", seconds=seconds)
+    write_run_info(out_dir / "run.yaml", cfg, seq=seq, run=str(args.run), status="done", seconds=seconds)
     print(f"{len(segments)} segments -> {len(fused)} fused maps {sources}; "
-          f"map_fused.npz and fusion.yaml written to {out}")
+          f"map_fused.npz and fusion.yaml written to {out_dir}")
 
 
 if __name__ == "__main__":
