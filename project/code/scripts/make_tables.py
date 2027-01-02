@@ -76,6 +76,8 @@ E1_COLUMNS = [
     ("precision_pct", "Precision|\\%", "{:.0f}"),
 ]
 SEQS = ["flight_3", "flight_2"]  # the main hard sequence first
+# Names in the report: the place each flight shows (folders keep their names, for provenance).
+SEQ_NAMES = {"flight_3": "House", "flight_2": "Mock-up"}
 
 
 def check_finished(folder):
@@ -150,7 +152,7 @@ def e1_table(runs, seqs, variant, out):
         unknown = set(by_area) - set(AREAS)
         if unknown:
             raise SystemExit(f"{seq}: areas without a report name: {sorted(unknown)}")
-        tex_rows.append(seq.replace("_", "\\_"))
+        tex_rows.append(SEQ_NAMES[seq])
         for area, name in AREAS.items():
             if area in by_area:
                 cells = [fmt(by_area[area][key], spec) for key, _, spec in E1_COLUMNS]
@@ -204,7 +206,7 @@ def fixes_table(runs, seqs, fps, out):
     rows, tex_rows, sources = [], [], {}
     for seq in seqs:
         n_video = len(load_sequence(ROOT / "data" / seq))
-        tex_rows.append(seq.replace("_", "\\_"))
+        tex_rows.append(SEQ_NAMES[seq])
         for variant, fused, label in FIX_ROWS:
             r = fix_row(runs, seq, variant, fused, fps, n_video)
             if r is None:
