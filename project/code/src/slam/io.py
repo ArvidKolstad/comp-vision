@@ -241,15 +241,15 @@ def extract_frames(video, seq_dir, K, dist, image_size, step=1, quality=95):
     return len(lines) - 2, K_new
 
 
-def write_run_info(path, cfg, start=None, **extra):
+def write_run_info(path, cfg, started=None, **extra):
     """Write run.yaml: how a result folder was made, so every number can be traced to its code.
 
     Holds the command line, the date, the git commit (dirty = uncommitted changes to tracked
     files, so the commit alone does not describe the code), the config as used (with command-line
     overrides applied) and any extra fields (e.g. seconds). Returns what it wrote.
-    To update it at the end of a run, pass the first call's result as start: command, date and
-    git state then stay those of the start (a commit made while the run was going does not
-    describe the code that ran).
+    To update it at the end of a run, pass the first call's result as started (not 'start',
+    which run_slam uses for its start frame): command, date and git state then stay those of
+    the start (a commit made while the run was going does not describe the code that ran).
     """
     code = Path(__file__).resolve().parents[2]  # the code/ folder
 
@@ -258,14 +258,14 @@ def write_run_info(path, cfg, start=None, **extra):
         return out.stdout.strip()
 
     keep = ("command", "date", "git_commit", "git_dirty")
-    if start is None:
-        start = {
+    if started is None:
+        started = {
             "command": " ".join(sys.argv),
             "date": datetime.now().isoformat(timespec="seconds"),
             "git_commit": git("rev-parse", "--short", "HEAD"),
             "git_dirty": bool(git("status", "--porcelain", "--untracked-files=no")),
         }
-    info = {**{k: start[k] for k in keep}, **extra, "config": cfg}
+    info = {**{k: started[k] for k in keep}, **extra, "config": cfg}
     Path(path).write_text(yaml.safe_dump(info, sort_keys=False))
     return info
 
