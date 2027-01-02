@@ -30,7 +30,7 @@ from analyse_run import align_segments, load_reference, top_view
 from matplotlib.colors import ListedColormap, Normalize
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from make_tables import MAIN, check_finished  # scripts/ is on sys.path when this file is run
+from make_tables import MAIN, SMOOTH_S, check_finished, running_median  # scripts/ is on sys.path
 
 from slam.evaluation import apply_sim3, camera_centres, median_scene_depth
 from slam.io import load_segments
@@ -66,12 +66,6 @@ def read_windows(path):
     with open(path) as f:
         rows = list(csv.DictReader(f))
     return {k: np.array([float(r[k]) for r in rows]) for k in ("frame", "segment", "scale_ratio")}
-
-
-def running_median(x, n):
-    """Centred running median over n samples (fewer at the ends); NaN (reference stood still) ignored."""
-    h = n // 2
-    return np.array([np.nanmedian(x[max(0, i - h) : i + h + 1]) for i in range(len(x))])
 
 
 def shade(ax, ranges, fps):
@@ -181,7 +175,7 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "results" / "experiments")
     parser.add_argument("--compare", nargs=2, default=["ba_off", MAIN],
                         help="the two run folders in the scale-drift figure")
-    parser.add_argument("--smooth-s", type=float, default=5.0, help="running median over seconds")
+    parser.add_argument("--smooth-s", type=float, default=SMOOTH_S, help="running median over seconds")
     parser.add_argument("--config", default="config/default.yaml")
     args = parser.parse_args()
 

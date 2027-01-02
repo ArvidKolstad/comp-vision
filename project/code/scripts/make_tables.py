@@ -12,6 +12,17 @@ E1 (one table per sequence): the per-area table of analyse_run.py for the main v
     precision %    points within tau (2 % of the scene depth) of the COLMAP cloud
 Writes results/experiments/E1/<seq>.csv and <seq>.tex (a booktabs tabular for \\input in the
 report; the caption lives in the report), and sources.yaml (every input folder with its commit).
+
+E2_E3 (the fixes, one table for both sequences): per sequence BA off, local, local+global and
+local+global fused, from evaluate.py (eval/ for BA off, else eval_final/) and the maps:
+    maps           separate maps at the end: segments after tracking losses, fewer after fusion
+    largest map %  frames of the video in the largest map (one consistent world frame)
+    ATE %          RMSE after Sim(3) alignment, % of the reference path length; one Sim(3) per
+                   map, so a fused map (one alignment for more frames) is held to a stricter test
+    scale ratio    5th-95th percentile of the scale ratio (ours / COLMAP per 1 s window),
+                   smoothed with the same 5 s running median as the scale-drift figure
+    time           run_slam runtime, plus fuse_segments for the fused row (minutes)
+Writes results/experiments/E2_E3/fixes.csv and fixes.tex, and sources.yaml.
 Every input must have a finished run.yaml without uncommitted changes, so a table never mixes
 results of unknown code.
 """
@@ -20,10 +31,23 @@ import argparse
 import csv
 from pathlib import Path
 
+import numpy as np
 import yaml
+
+from slam.io import load_sequence
 
 ROOT = Path(__file__).resolve().parents[1]  # the code/ folder, wherever the script is run from
 MAIN = "ba_local+global"  # the full pipeline: local BA while tracking, global BA at the end
+SMOOTH_S = 5.0  # running median of the scale ratio (seconds), here and in make_figures.py
+# Rows of the fixes table: (run folder, fused, label in the report).
+FIX_ROWS = [
+    ("ba_off", False, "BA off"),
+    ("ba_local", False, "Local BA"),
+    (MAIN, False, "Local + global BA"),
+    (MAIN, True, "\\quad + segment fusion"),
+]
+FIX_HEADER = ["Variant", "Maps|", "Largest|map \\%", "ATE|\\%", "Scale ratio|5--95 \\%", "Time|(min)"]
+FIX_KEYS = ["seq", "variant", "maps", "largest_map_pct", "ate_pct", "scale_p5", "scale_p95", "minutes"]
 # Area order and names in the report: the control first, then the measured and hand labels.
 AREAS = {
     "textured": "Textured",  # the control; say so in the caption
@@ -76,17 +100,29 @@ def fmt(value, spec):
     return "--" if value in ("", "nan") or value != value else spec.format(float(value))
 
 
-def write_table(rows, header, keys, path):
+def running_median(x, n):
+    """Centred running median over n samples (fewer at the ends); NaN (reference stood still) ignored."""
+    h = n // 2
+    return np.array([np.nanmedian(x[max(0, i - h) : i + h + 1]) for i in range(len(x))])
+
+
+def write_table(rows, header, keys, path, tex_rows=None):
     """rows (lists of strings) as <path>.csv (column names keys) and as a booktabs tabular
-    <path>.tex (column headers header, LaTeX)."""
+    <path>.tex (column headers header, LaTeX). tex_rows: other rows for the .tex, where a
+    plain string is a group heading over the whole width (e.g. the sequence)."""
     with open(path.with_suffix(".csv"), "w", newline="") as f:
         csv.writer(f).writerows([keys] + rows)
+    body = [
+        f"\\multicolumn{{{len(header)}}}{{l}}{{\\emph{{{r}}}}} \\\\" if isinstance(r, str)
+        else " & ".join(r) + " \\\\"
+        for r in (rows if tex_rows is None else tex_rows)
+    ]
     lines = [
         "\\begin{tabular}{l" + "r" * (len(header) - 1) + "}",
         "\\toprule",
         *[" & ".join((h + "|").split("|")[line] for h in header) + " \\\\" for line in (0, 1)],
         "\\midrule",
-        *[" & ".join(row) + " \\\\" for row in rows],
+        *body,
         "\\bottomrule",
         "\\end{tabular}",
     ]
@@ -120,12 +156,68 @@ def e1_table(runs, seq, variant, out):
     }
 
 
+def read_csv(path):
+    with open(path) as f:
+        return list(csv.DictReader(f))
+
+
+def fix_row(runs, seq, variant, fused, fps, n_video):
+    """Numbers of one row of the fixes table, or None (reason printed) if an input is not ready."""
+    run = runs / seq / variant
+    base = run / "fused" if fused else run
+    ev = base / ("eval" if variant == "ba_off" else "eval_final")
+    infos = [check_finished(f) for f in [run, ev] + ([run / "fused"] if fused else [])]
+    if any(i is None for i in infos):
+        return None
+    metrics = read_csv(ev / "metrics.csv")
+    total = next((m for m in metrics if m["segment"] == "all"), metrics[0])  # pooled, or the only map
+    segment = np.load(base / ("map_fused.npz" if fused else "map.npz"))["segment"]
+    _, frames_per_map = np.unique(segment, return_counts=True)
+    windows = read_csv(ev / "per_window.csv")
+    frame, seg, ratio = (np.array([float(w[k]) for w in windows]) for k in ("frame", "segment", "scale_ratio"))
+    n = max(1, round(SMOOTH_S * fps / np.median(np.diff(frame))))
+    smooth = np.concatenate([running_median(ratio[seg == s], n) for s in np.unique(seg)])
+    seconds = infos[0]["seconds"] + (infos[2]["seconds"] if fused else 0.0)
+    return {
+        "maps": len(frames_per_map),
+        "largest_map_pct": 100 * frames_per_map.max() / n_video,
+        "ate_pct": 100 * float(total["ate_rmse"]) / float(total["ref_path_length"]),
+        "scale_p5": float(np.nanpercentile(smooth, 5)),
+        "scale_p95": float(np.nanpercentile(smooth, 95)),
+        "minutes": seconds / 60,
+        "sources": {"input": str(ev.relative_to(ROOT)), "commits": sorted({i["git_commit"] for i in infos})},
+    }
+
+
+def fixes_table(runs, seqs, fps, out):
+    """E2 + E3 table (both sequences); returns its sources, or None if any input is not ready."""
+    rows, tex_rows, sources = [], [], {}
+    for seq in seqs:
+        n_video = len(load_sequence(ROOT / "data" / seq))
+        tex_rows.append(seq.replace("_", "\\_"))
+        for variant, fused, label in FIX_ROWS:
+            r = fix_row(runs, seq, variant, fused, fps, n_video)
+            if r is None:
+                return None
+            name = f"{variant}{' fused' if fused else ''}"
+            sources[f"{seq} {name}"] = r["sources"]
+            rows.append([seq, name, f"{r['maps']}", f"{r['largest_map_pct']:.0f}", f"{r['ate_pct']:.2f}",
+                         f"{r['scale_p5']:.2f}", f"{r['scale_p95']:.2f}", f"{r['minutes']:.0f}"])
+            tex_rows.append([label, f"{r['maps']}", f"{r['largest_map_pct']:.0f}", f"{r['ate_pct']:.2f}",
+                             f"{r['scale_p5']:.2f}--{r['scale_p95']:.2f}", f"{r['minutes']:.0f}"])
+    write_table(rows, FIX_HEADER, FIX_KEYS, out / "fixes", tex_rows)
+    print(f"  fixes: {len(rows)} rows -> {out / 'fixes'}.tex")
+    return sources
+
+
 def main():
     parser = argparse.ArgumentParser(description="Report tables from finished results.")
     parser.add_argument("--runs", type=Path, default=ROOT / "results" / "runs")
     parser.add_argument("--out", type=Path, default=ROOT / "results" / "experiments")
     parser.add_argument("--variant", default=MAIN, help="run folder name for E1 (e.g. ba_local)")
+    parser.add_argument("--config", default="config/default.yaml")
     args = parser.parse_args()
+    fps = yaml.safe_load((ROOT / args.config).read_text())["evaluation"]["fps"]
 
     out = args.out / "E1"
     out.mkdir(parents=True, exist_ok=True)
@@ -133,6 +225,13 @@ def main():
     sources = {seq: e1_table(args.runs, seq, args.variant, out) for seq in E1_COLUMNS}
     sources = {seq: s for seq, s in sources.items() if s is not None}
     (out / "sources.yaml").write_text(yaml.safe_dump(sources, sort_keys=False))
+
+    out = args.out / "E2_E3"
+    out.mkdir(parents=True, exist_ok=True)
+    print("E2 + E3:")
+    sources = fixes_table(args.runs, ["flight_3", "flight_2"], fps, out)
+    if sources is not None:
+        (out / "sources.yaml").write_text(yaml.safe_dump(sources, sort_keys=False))
 
 
 if __name__ == "__main__":
