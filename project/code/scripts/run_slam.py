@@ -667,13 +667,13 @@ def main():
     # Record the settings actually used (overrides applied) before the run, in case it crashes.
     cfg["ba"]["mode"], cfg["init_search"]["window"] = ba_mode, window
     run_info = dict(seq=args.seq, start=start, end=end)
-    write_run_info(out / "run.yaml", cfg, **run_info, status="running")
+    started = write_run_info(out / "run.yaml", cfg, **run_info, status="running")
     tic = time.perf_counter()
     run = SlamRun(K, cfg, features, (gt_idx, R_wc, p_wc), ba_mode, start, window)
     for k in range(start + 1, end):
         run.step(k)
     if not run.segments:
-        write_run_info(out / "run.yaml", cfg, **run_info, status="no init pair")
+        write_run_info(out / "run.yaml", cfg, started, **run_info, status="no init pair")
         print(f"No initial pair found in frames {start}-{end - 1}; see init_demo.py.")
         return
     write_log(run.log, out / "log.csv")
@@ -683,7 +683,7 @@ def main():
     save_segment_maps(out / "segments.pkl", [vars(seg) for seg in run.segments], cfg["features"])
     save_plots(run, cfg["tracking"]["min_inliers"], out)
     seconds = round(time.perf_counter() - tic, 1)
-    write_run_info(out / "run.yaml", cfg, **run_info, status="done", seconds=seconds)
+    write_run_info(out / "run.yaml", cfg, started, **run_info, status="done", seconds=seconds)
     print(f"Plots, log and map written to {out}")
 
 

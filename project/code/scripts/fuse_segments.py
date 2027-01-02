@@ -86,7 +86,7 @@ def main():
     seq_dir = ROOT / "data" / seq
     out_dir = args.run / "fused"
     out_dir.mkdir(exist_ok=True)
-    write_run_info(out_dir / "run.yaml", cfg, seq=seq, run=str(args.run), status="running")
+    started = write_run_info(out_dir / "run.yaml", cfg, seq=seq, run=str(args.run), status="running")
     tic_all = time.perf_counter()
     K, _, _ = load_calibration(
         ROOT / (args.calib or find_calibration(seq_dir, "data/calib/tum_fr3.yaml"))
@@ -155,7 +155,8 @@ def main():
     }
     (out_dir / "fusion.yaml").write_text(yaml.safe_dump(summary, sort_keys=False))
     seconds = round(time.perf_counter() - tic_all, 1)
-    write_run_info(out_dir / "run.yaml", cfg, seq=seq, run=str(args.run), status="done", seconds=seconds)
+    write_run_info(out_dir / "run.yaml", cfg, started, seq=seq, run=str(args.run), status="done",
+                   seconds=seconds)
     print(f"{len(segments)} segments -> {len(fused)} fused maps {sources}; "
           f"map_fused.npz and fusion.yaml written to {out_dir}")
 
