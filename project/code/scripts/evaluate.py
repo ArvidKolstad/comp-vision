@@ -50,7 +50,11 @@ ROOT = (
     Path(__file__).resolve().parents[1]
 )  # the code/ folder, wherever the script is run from
 REF_COLOUR, EST_COLOUR, SECOND_COLOUR = "#3d3d3a", "#2a78d6", "#eb6834"
-SEGMENT_COLOURS = [EST_COLOUR, "#1baf7a"]  # alternate between neighbouring segments
+# Segments in the top view: eight validated categorical hues in fixed order (blue, orange, aqua,
+# yellow, magenta, green, violet, red). A 9th+ segment repeats the hues dashed instead of getting
+# a made-up colour, and every segment is also numbered on the plot, so colour is never the only cue.
+SEGMENT_COLOURS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"]
+REF_LINE = "#b4b2ab"  # the reference path: light grey underneath, so our segments stand out
 
 
 def load_trajectory(spec, final=False):
@@ -99,21 +103,25 @@ def plot_trajectory(C_ref, R_ref, aligned, max_gap, units, title, path):
     U = top_view_basis(C_ref, R_ref)
     ref = U.T @ (C_ref - mean)
     fig, ax = plt.subplots(figsize=(7, 6))
-    ax.plot(*ref, color=REF_COLOUR, lw=1.5, label="reference")
+    ax.plot(*ref, color=REF_LINE, lw=3, solid_capstyle="round", label="reference (COLMAP)")
+    ax.plot(*ref[:, 0], "o", color=REF_COLOUR, ms=8, label="start", zorder=4)
     for i, (seg, frames, C_aligned) in enumerate(aligned):
-        label = (
-            "estimate (Sim(3)-aligned)"
-            if len(aligned) == 1
-            else f"segment {seg} (own Sim(3))"
-        )
+        colour = SEGMENT_COLOURS[i % len(SEGMENT_COLOURS)]
+        style = "-" if i < len(SEGMENT_COLOURS) else "--"
+        label = "ours (Sim(3)-aligned)" if len(aligned) == 1 else f"segment {seg}"
         P = U.T @ (C_aligned - mean)
         for k, idx in enumerate(split_at_gaps(frames, max_gap)):
-            ax.plot(*P[:, idx], color=SEGMENT_COLOURS[i % 2], lw=1.5,
-                    label=label if k == 0 else None)
-    ax.plot(*ref[:, 0], "o", color=REF_COLOUR, ms=8, label="start")
+            ax.plot(*P[:, idx], color=colour, ls=style, lw=1.5, label=label if k == 0 else None)
+        if len(aligned) > 1:  # the segment number at its middle frame (starts crowd at losses)
+            ax.annotate(str(seg), P[:, P.shape[1] // 2], xytext=(4, 4), textcoords="offset points", fontsize=8,
+                        color=REF_COLOUR, bbox=dict(boxstyle="round,pad=0.15", fc="white", ec=colour, lw=0.8))
+    if len(aligned) > 1:
+        title += f"\n{len(aligned)} segments, each aligned with its own Sim(3)"
     ax.set(xlabel=f"[{units}]", ylabel=f"[{units}]", title=title, aspect="equal")
     ax.grid(alpha=0.3)
-    ax.legend()
+    # Outside the plot, below: with many segments a legend inside covers the paths.
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=min(5, len(aligned) + 2),
+              frameon=False, handlelength=2.2)
     fig.savefig(
         path, dpi=150, bbox_inches="tight"
     )  # equal aspect leaves empty bands otherwise
