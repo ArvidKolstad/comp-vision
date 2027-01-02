@@ -18,10 +18,15 @@ local+global fused, from evaluate.py (eval/ for BA off, else eval_final/) and th
     maps           separate maps at the end: segments after tracking losses, fewer after fusion
     largest map %  frames of the video in the largest map (one consistent world frame)
     ATE %          RMSE after Sim(3) alignment, % of the reference path length; one Sim(3) per
-                   map, so a fused map (one alignment for more frames) is held to a stricter test
+                   map, so a run that splits into more, shorter maps is held to an easier test
+                   (each break resets the drift), and a fused map to a stricter one
+    RPE rot        RMSE of the rotation error per 1 s window (deg/s): every window counts the
+                   same however long its map is, so it is fair between runs with different
+                   numbers of maps, and unit-free
     scale ratio    5th-95th percentile of the scale ratio (ours / COLMAP per 1 s window),
                    smoothed with the same 5 s running median as the scale-drift figure
-    time           run_slam runtime, plus fuse_segments for the fused row (minutes)
+    minutes        run_slam runtime, plus fuse_segments for the fused row (CSV only; the
+                   report gives the runtimes in the text)
 Writes results/experiments/E2_E3/fixes.csv and fixes.tex, and sources.yaml.
 Every input must have a finished run.yaml without uncommitted changes, so a table never mixes
 results of unknown code.
@@ -46,8 +51,9 @@ FIX_ROWS = [
     (MAIN, False, "Local + global BA"),
     (MAIN, True, "\\quad + segment fusion"),
 ]
-FIX_HEADER = ["Variant", "Maps|", "Largest|map \\%", "ATE|\\%", "Scale ratio|5--95 \\%", "Time|(min)"]
-FIX_KEYS = ["seq", "variant", "maps", "largest_map_pct", "ate_pct", "scale_p5", "scale_p95", "minutes"]
+FIX_HEADER = ["Variant", "Maps|", "Largest|map \\%", "ATE|\\%", "RPE rot.|($^\\circ$/s)", "Scale ratio|5--95 \\%"]
+FIX_KEYS = ["seq", "variant", "maps", "largest_map_pct", "ate_pct", "rpe_rot_deg_s", "scale_p5", "scale_p95",
+            "minutes"]
 # Area order and names in the report: the control first, then the measured and hand labels.
 AREAS = {
     "textured": "Textured",  # the control; say so in the caption
@@ -182,6 +188,7 @@ def fix_row(runs, seq, variant, fused, fps, n_video):
         "maps": len(frames_per_map),
         "largest_map_pct": 100 * frames_per_map.max() / n_video,
         "ate_pct": 100 * float(total["ate_rmse"]) / float(total["ref_path_length"]),
+        "rpe_rot": float(total["rpe_rot_rmse_deg"]),  # evaluation.rpe_window_s = 1 s -> deg/s
         "scale_p5": float(np.nanpercentile(smooth, 5)),
         "scale_p95": float(np.nanpercentile(smooth, 95)),
         "minutes": seconds / 60,
@@ -202,9 +209,10 @@ def fixes_table(runs, seqs, fps, out):
             name = f"{variant}{' fused' if fused else ''}"
             sources[f"{seq} {name}"] = r["sources"]
             rows.append([seq, name, f"{r['maps']}", f"{r['largest_map_pct']:.0f}", f"{r['ate_pct']:.2f}",
-                         f"{r['scale_p5']:.2f}", f"{r['scale_p95']:.2f}", f"{r['minutes']:.0f}"])
+                         f"{r['rpe_rot']:.2f}", f"{r['scale_p5']:.2f}", f"{r['scale_p95']:.2f}",
+                         f"{r['minutes']:.0f}"])
             tex_rows.append([label, f"{r['maps']}", f"{r['largest_map_pct']:.0f}", f"{r['ate_pct']:.2f}",
-                             f"{r['scale_p5']:.2f}--{r['scale_p95']:.2f}", f"{r['minutes']:.0f}"])
+                             f"{r['rpe_rot']:.2f}", f"{r['scale_p5']:.2f}--{r['scale_p95']:.2f}"])
     write_table(rows, FIX_HEADER, FIX_KEYS, out / "fixes", tex_rows)
     print(f"  fixes: {len(rows)} rows -> {out / 'fixes'}.tex")
     return sources
